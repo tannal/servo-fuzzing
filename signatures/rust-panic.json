@@ -78,6 +78,17 @@
       "source_file": "style/servo/attr.rs",
       "stack_frames": [],
       "issue": "https://github.com/servo/servo/issues/49527"
+    },
+    {
+      "id": "graph-stablegraph-add-edge",
+      "message": "StableGraph::add_edge: node index 4 is not a node in the graph",
+      "source_file": "components/media/audio/graph.rs",
+      "stack_frames": [
+        "<petgraph::graph_impl::stable_graph::StableGraph<servo_media_audio::graph::Node, servo_media_audio::graph::Edge>>::add_edge",
+        "<servo_media_audio::render_thread::AudioRenderThread>::event_loop",
+        "std::sys::backtrace::__rust_begin_short_backtrace::<<servo_media_audio::context::AudioContext>::new<servo_media_gstreamer::GStreamerBackend>::{closure#0},"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/41"
     }
   ]
 }
