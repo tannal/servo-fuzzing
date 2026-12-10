@@ -237,10 +237,7 @@ def render_issue(evidence: Evidence, analysis: Optional[str] = None) -> str:
 
     repro_line = f"**Reproducibility**: {evidence.crashes}/{evidence.attempts} runs"
     if evidence.attempts > 1 and evidence.crashes < evidence.attempts:
-        repro_line += (
-            f" (intermittent — try `servo-fuzzing reproduce {evidence.testcase.name} "
-            f"--binary ./servo/servoshell --mode parallel --count 20`)"
-        )
+        repro_line += " (intermittent; re-run several times to reproduce)"
 
     lines = [
         f"### Title: `{title}`",

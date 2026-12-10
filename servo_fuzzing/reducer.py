@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -9,32 +7,6 @@ from typing import Optional
 
 from .executor import run_single_test
 from .signatures import CrashSignature, match
-
-
-def reduce_with_lithium(
-    binary: str | Path,
-    testcase: Path,
-    target_pattern: Optional[str] = None,
-    servo_args: Optional[list[str]] = None,
-    timeout: int = 1,
-) -> bool:
-    args = servo_args if servo_args is not None else ["-xzf"]
-    cmd = [sys.executable, "-m", "lithium"]
-    if target_pattern:
-        cmd.extend(["outputs", f"-t{timeout}", "-s", target_pattern])
-    else:
-        cmd.extend(["crashes", f"-t{timeout}"])
-
-    cmd.extend([str(binary), *args, str(testcase)])
-    try:
-        subprocess.run(cmd, check=True)
-        return True
-    except FileNotFoundError:
-        print("Error: lithium module not installed. Install via: pip install lithium-reducer")
-        return False
-    except subprocess.CalledProcessError as exc:
-        print(f"Lithium reduction failed: {exc}")
-        return False
 
 
 def reduce_delta_lines(

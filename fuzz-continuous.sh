@@ -6,7 +6,7 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd -- "$script_dir"
 
 set +e
-"${PYTHON:-python3}" -m servo_fuzzing.campaign "$@"
+"${PYTHON:-python3}" -m servo_fuzzing fuzz "$@"
 campaign_status=$?
 set -e
 
@@ -40,10 +40,10 @@ else
       --notes "Temporary crash corpus for automated triage."
 fi
 
-gh workflow run import-crashes.yml --repo "$REPO" \
+gh workflow run triage.yml --repo "$REPO" \
   -f release_tag="$TAG" \
   -f asset_name="$ASSET_NAME"
 
-gh run list --repo "$REPO" --workflow import-crashes.yml --limit 3 || true
+gh run list --repo "$REPO" --workflow triage.yml --limit 3 || true
 
 exit "$campaign_status"

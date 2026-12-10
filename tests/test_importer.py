@@ -235,7 +235,7 @@ class TestImporter(unittest.TestCase):
                     duration=0.1,
                 )
                 code = cli_main([
-                    "import",
+                    "triage",
                     str(crashes_dir),
                     "--binary", str(fake_bin),
                     "--output", str(tmp_path / "triage"),

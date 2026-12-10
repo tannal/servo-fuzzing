@@ -44,7 +44,7 @@ def run_campaign(args: argparse.Namespace, stop: threading.Event) -> int:
     if args.clone:
         manager.clone_all()
     if not any(gen.is_installed for gen in manager.generators.values()):
-        raise ValueError("No generators installed; run setup-generators or supply generator paths")
+        raise ValueError("No generators installed; pass --clone or supply generator paths")
 
     output, corpus = Path(args.output).resolve(), Path(args.corpus).resolve()
     output.mkdir(parents=True, exist_ok=True)

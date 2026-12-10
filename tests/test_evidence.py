@@ -249,7 +249,7 @@ class TestEvidence(unittest.TestCase):
             self.assertEqual(ev.crashes, 1)
             rendered = render_issue(ev)
             self.assertIn("1/3 runs (intermittent", rendered)
-            self.assertIn("servo-fuzzing reproduce", rendered)
+            self.assertIn("re-run several times", rendered)
 
 
 if __name__ == "__main__":
