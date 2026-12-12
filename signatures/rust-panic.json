@@ -78,6 +78,28 @@
       "source_file": "style/servo/attr.rs",
       "stack_frames": [],
       "issue": "https://github.com/servo/servo/issues/49527"
+    },
+    {
+      "id": "graph-stablegraph-add-edge",
+      "message": "StableGraph::add_edge: node index 2 is not a node in the graph",
+      "source_file": "components/media/audio/graph.rs",
+      "stack_frames": [
+        "<petgraph::graph_impl::stable_graph::StableGraph<servo_media_audio::graph::Node, servo_media_audio::graph::Edge>>::add_edge",
+        "<servo_media_audio::render_thread::AudioRenderThread>::event_loop",
+        "std::sys::backtrace::__rust_begin_short_backtrace::<<servo_media_audio::context::AudioContext>::new<servo_media_gstreamer::GStreamerBackend>::{closure#0},"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/41"
+    },
+    {
+      "id": "layout-unexpected-flexcontext-query",
+      "message": "internal error: entered unreachable code: Unexpected FlexContext query during row flex intrinsic size calculation.",
+      "source_file": "components/layout/flexbox/layout.rs",
+      "stack_frames": [
+        "<layout::flexbox::FlexContainer as layout::sizing::ComputeInlineContentSizes>::compute_inline_content_sizes::{closure#0}",
+        "<core::cell::lazy::LazyCell<layout::sizing::ContentSizes, <layout::flexbox::FlexItemBox>::to_flex_item<<layout::flexbox::FlexContainer as layout::sizing::ComputeInlineContentSizes>::compute_inline_content_sizes::{closure#0}>::{closure#4}>>::really_init",
+        "<layout::layout_box_base::LayoutBoxBase>::inline_content_sizes::<layout::formatting_contexts::IndependentFormattingContextContents>"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/45"
     }
   ]
 }
