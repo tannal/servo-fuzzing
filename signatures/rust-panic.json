@@ -2,13 +2,6 @@
   "schema_version": 1,
   "signatures": [
     {
-      "id": "issue-36700",
-      "message": "assertion failed: !self.loader.borrow().events_inhibited()",
-      "source_file": "components/script/dom/document.rs",
-      "stack_frames": [],
-      "issue": "https://github.com/servo/servo/issues/36700"
-    },
-    {
       "id": "issue-44574",
       "message": "assertion failed: JS_IsExceptionPending(*cx)",
       "source_file": "components/script/dom/bindings/error.rs",
@@ -34,16 +27,6 @@
       "source_file": "style/context.rs",
       "stack_frames": [],
       "issue": "https://github.com/servo/servo/issues/46252"
-    },
-    {
-      "id": "issue-46338",
-      "message": "called `Option::unwrap()` on a `None` value",
-      "source_file": "tiny-skia-path-0.12.0/src/rect.rs",
-      "stack_frames": [
-        "tiny_skia_path::rect::NonZeroRect::to_int_rect",
-        "resvg::render::render_group"
-      ],
-      "issue": "https://github.com/servo/servo/issues/46338"
     },
     {
       "id": "issue-47335",
@@ -78,6 +61,26 @@
       "source_file": "style/servo/attr.rs",
       "stack_frames": [],
       "issue": "https://github.com/servo/servo/issues/49527"
+    },
+    {
+      "id": "issue-50448",
+      "message": "Cache should have been filled from traversal",
+      "source_file": "components/media/audio/graph.rs",
+      "stack_frames": [
+        "<servo_media_audio::graph::AudioGraph>::process",
+        "<servo_media_audio::render_thread::AudioRenderThread>::process"
+      ],
+      "issue": "https://github.com/servo/servo/issues/50448"
+    },
+    {
+      "id": "issue-50691",
+      "message": "StableGraph::add_edge: node index 2 is not a node in the graph",
+      "source_file": "components/media/audio/graph.rs",
+      "stack_frames": [
+        "<petgraph::graph_impl::stable_graph::StableGraph<servo_media_audio::graph::Node, servo_media_audio::graph::Edge>>::add_edge",
+        "<servo_media_audio::render_thread::AudioRenderThread>::event_loop"
+      ],
+      "issue": "https://github.com/servo/servo/issues/50691"
     }
   ]
 }

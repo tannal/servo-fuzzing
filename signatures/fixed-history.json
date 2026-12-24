@@ -9,6 +9,13 @@
       "issue": "https://github.com/servo/servo/issues/36699"
     },
     {
+      "id": "issue-36700",
+      "message": "assertion failed: !self.loader.borrow().events_inhibited()",
+      "source_file": "components/script/dom/document.rs",
+      "stack_frames": [],
+      "issue": "https://github.com/servo/servo/issues/36700"
+    },
+    {
       "id": "issue-36701",
       "message": "called `Option::unwrap()` on a `None` value",
       "source_file": "euclid-0.22.11/src/size.rs",
@@ -1366,6 +1373,16 @@
       "issue": "https://github.com/servo/servo/issues/46337"
     },
     {
+      "id": "issue-46338",
+      "message": "called `Option::unwrap()` on a `None` value",
+      "source_file": "tiny-skia-path-0.12.0/src/rect.rs",
+      "stack_frames": [
+        "tiny_skia_path::rect::NonZeroRect::to_int_rect",
+        "resvg::render::render_group"
+      ],
+      "issue": "https://github.com/servo/servo/issues/46338"
+    },
+    {
       "id": "issue-46655",
       "message": "called `Option::unwrap()` on a `None` value",
       "source_file": "tiny-skia-path-0.12.0/src/rect.rs",
@@ -1491,6 +1508,16 @@
         "<layout::fragment_tree::fragment::Fragment>::build_stacking_context_tree"
       ],
       "issue": "https://github.com/servo/servo/issues/49997"
+    },
+    {
+      "id": "issue-50409",
+      "message": "Must always be editable",
+      "source_file": "components/script/dom/execcommand/contenteditable/node.rs",
+      "stack_frames": [
+        "<script::dom::node::node::Node>::is_collapsed_line_break",
+        "<script::dom::node::node::Node>::is_collapsed_block_prop"
+      ],
+      "issue": "https://github.com/servo/servo/issues/50409"
     }
   ]
 }
