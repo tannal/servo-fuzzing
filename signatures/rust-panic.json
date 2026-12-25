@@ -78,6 +78,27 @@
       "source_file": "style/servo/attr.rs",
       "stack_frames": [],
       "issue": "https://github.com/servo/servo/issues/49527"
+    },
+    {
+      "id": "euclid-point-unwrap-none",
+      "message": "called `Option::unwrap()` on a `None` value",
+      "source_file": "euclid-0.22.14/src/point.rs",
+      "stack_frames": [
+        "std::sys::backtrace::__rust_end_short_backtrace::<std::panicking::panic_handler::{closure#0}, !>",
+        "core::option::unwrap_failed"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/26"
+    },
+    {
+      "id": "layout-unexpected-flexcontext-query",
+      "message": "internal error: entered unreachable code: Unexpected FlexContext query during row flex intrinsic size calculation.",
+      "source_file": "components/layout/flexbox/layout.rs",
+      "stack_frames": [
+        "<layout::flexbox::FlexContainer as layout::sizing::ComputeInlineContentSizes>::compute_inline_content_sizes::{closure#0}",
+        "<core::cell::lazy::LazyCell<layout::sizing::ContentSizes, <layout::flexbox::FlexItemBox>::to_flex_item<<layout::flexbox::FlexContainer as layout::sizing::ComputeInlineContentSizes>::compute_inline_content_sizes::{closure#0}>::{closure#4}>>::really_init",
+        "<layout::layout_box_base::LayoutBoxBase>::inline_content_sizes::<layout::formatting_contexts::IndependentFormattingContextContents>"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/61"
     }
   ]
 }
