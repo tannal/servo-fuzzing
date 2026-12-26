@@ -78,6 +78,17 @@
       "source_file": "style/servo/attr.rs",
       "stack_frames": [],
       "issue": "https://github.com/servo/servo/issues/49527"
+    },
+    {
+      "id": "windowproxy-unwrap-none",
+      "message": "called `Option::unwrap()` on a `None` value",
+      "source_file": "components/script/dom/window/windowproxy.rs",
+      "stack_frames": [
+        "<script::dom::window::windowproxy::WindowProxy>::choose_a_navigable",
+        "<core::option::Option<script_bindings::root::Root<script_bindings::root::Dom<script::dom::window::windowproxy::WindowProxy>>>>::and_then::<script_bindings::root::Root<script_bindings::root::Dom<script::dom::window::windowproxy::WindowProxy>>, <script::dom::html::form_controls::htmlformelement::HTMLFormElement>::submit::{closure#0}>",
+        "<script::dom::html::form_controls::htmlformelement::HTMLFormElement>::submit"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/40"
     }
   ]
 }
