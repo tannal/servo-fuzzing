@@ -78,6 +78,16 @@
       "source_file": "style/servo/attr.rs",
       "stack_frames": [],
       "issue": "https://github.com/servo/servo/issues/49527"
+    },
+    {
+      "id": "webrender-picture-composite-mode-bug-unable-map",
+      "message": "bug: unable to map mix-blend content into parent",
+      "source_file": "webrender-0.70.1/src/picture_composite_mode.rs",
+      "stack_frames": [
+        "std::sys::backtrace::__rust_end_short_backtrace::<std::panicking::panic_handler::{closure#0}, !>",
+        "core::option::expect_failed"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/39"
     }
   ]
 }
