@@ -13,6 +13,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import ladybird as lb_hooks
 from .parser import CrashInfo, parse_crash
 from .signatures import CrashSignature, match
 
@@ -219,6 +220,7 @@ def run_single_test(
     fixed_signatures: Optional[list[CrashSignature]] = None,
     env: Optional[dict[str, str]] = None,
     profile: Optional[str] = None,
+    engine: str = "servo",
 ) -> TestResult:
     raw_target = str(testcase)
     if _is_url(raw_target):
@@ -254,29 +256,34 @@ def run_single_test(
             env=run_env,
             **_popen_kwargs(),
         )
-        try:
-            out, err = proc.communicate(timeout=timeout)
-            stdout_data = out or ""
-            stderr_data = err or ""
-            exit_code = proc.returncode
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            fallback_exit_code = _terminate_process_tree(proc)
-            try:
-                out, err = proc.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-                out, err = "", ""
-            stdout_data = out or ""
-            stderr_data = err or ""
-            exit_code = (
-                fallback_exit_code
-                if not _is_windows()
-                else (proc.returncode if proc.returncode is not None else fallback_exit_code)
+        if engine == "ladybird":
+            stdout_data, stderr_data, exit_code, timed_out = lb_hooks.communicate_with_early_stop(
+                proc, timeout=timeout, terminate_fn=_terminate_process_tree
             )
+        else:
+            try:
+                out, err = proc.communicate(timeout=timeout)
+                stdout_data = out or ""
+                stderr_data = err or ""
+                exit_code = proc.returncode
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                fallback_exit_code = _terminate_process_tree(proc)
+                try:
+                    out, err = proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                    out, err = "", ""
+                stdout_data = out or ""
+                stderr_data = err or ""
+                exit_code = (
+                    fallback_exit_code
+                    if not _is_windows()
+                    else (proc.returncode if proc.returncode is not None else fallback_exit_code)
+                )
     except Exception as exc:
         return TestResult(
             testcase=testcase_path,
@@ -290,7 +297,11 @@ def run_single_test(
 
     duration = time.perf_counter() - start_time
     combined = (stdout_data + "\n" + stderr_data).strip()
+    if engine == "ladybird":
+        combined = lb_hooks.strip_ansi(combined)
     crash_info = parse_crash(combined)
+    if engine == "ladybird" and crash_info is not None:
+        crash_info.stack_frames = lb_hooks.filter_cpptrace_frames(crash_info.stack_frames)
 
     if crash_info:
         sig_id = match(crash_info, signatures or [])
@@ -358,6 +369,19 @@ def run_single_test(
         )
 
     if exit_code not in (0, None):
+        if engine == "ladybird" and lb_hooks.is_benign_exit(exit_code, combined):
+            return TestResult(
+                testcase=testcase_path,
+                status=TestStatus.PASS,
+                exit_code=0,
+                duration=duration,
+                stdout=stdout_data,
+                stderr=stderr_data,
+                combined_output=combined,
+                servo_args=args,
+                profile=profile,
+                generator=gen_name,
+            )
         return TestResult(
             testcase=testcase_path,
             status=TestStatus.NEW_CRASH,
@@ -440,6 +464,7 @@ def _run_test_with_retries(
     profile: Optional[str] = None,
     controller: Optional[AdaptiveTimeoutController] = None,
     timeout_multiplier: float = 1.0,
+    engine: str = "servo",
 ) -> TestResult:
     tries = max(1, attempts)
     last_result: Optional[TestResult] = None
@@ -458,6 +483,7 @@ def _run_test_with_retries(
             signatures=signatures,
             fixed_signatures=fixed_signatures,
             profile=profile,
+            engine=engine,
         )
         last_result = res
         if res.status not in (TestStatus.PASS, TestStatus.TIMEOUT):
@@ -526,6 +552,7 @@ def run_suite(
                 profile=tc_profile,
                 controller=controller,
                 timeout_multiplier=tc_mult,
+                engine=engine,
             )
             future_to_case[fut] = tc
 

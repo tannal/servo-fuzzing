@@ -143,7 +143,7 @@ LADYBIRD_PROFILES: dict[str, FuzzProfile] = {
             (*LADYBIRD_EXP, "--disable-http-memory-cache", "--disable-http-disk-cache", "--disable-content-blocker", "--disable-zygote"),
             "Caches, blocker, and zygote disabled",
         ),
-        _p("zealous-gc", "ladybird", (*LADYBIRD_EXP, "--collect-garbage-on-every-allocation"), "GC on every allocation", 2.0),
+        _p("zealous-gc", "ladybird", (*LADYBIRD_EXP, "--collect-garbage-on-every-allocation"), "GC on every allocation", 4.0),
     )
 }
 

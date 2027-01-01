@@ -191,6 +191,49 @@ def test_bisect_normalized_matching_ignores_dynamic_numbers(tmp_path: Path):
         )
 
 
+def test_std_panic_pattern_with_thread_id_and_ladybird_hooks(tmp_path: Path):
+    import sys
+    from servo_fuzzing.executor import run_single_test
+    from servo_fuzzing.ladybird import filter_cpptrace_frames, is_benign_exit, strip_ansi
+
+    # Generic: Rust 1.85+ thread ID in panic line
+    rust_tid = "\x1b[31mthread '<unnamed>' (235492) panicked at library/core/src/slice/index.rs:120:5:\nindex out of bounds\x1b[0m\n"
+    clean = strip_ansi(rust_tid)
+    info = parse_crash(clean)
+    assert info is not None
+    assert info.thread == "<unnamed>"
+    assert info.source_file == "library/core/src/slice/index.rs"
+    assert info.line == 120
+    assert info.message == "index out of bounds"
+
+    # Ladybird-only: cpptrace frame filtering & benign navigation exit=1
+    frames = ["0x55555 in ???", "Web::Layout::BlockFormattingContext::run", "???", "__libc_start_main"]
+    assert filter_cpptrace_frames(frames) == ["Web::Layout::BlockFormattingContext::run"]
+    assert is_benign_exit(1, "Unable to get page info: The displayed page changed before sending its info")
+    assert not is_benign_exit(139, "Unable to get page info: The displayed page changed before sending its info")
+
+    # Ladybird-only: zealous-gc timeout multiplier is 4.0 (Servo stays 2.0)
+    assert resolve_profiles("ladybird", "zealous-gc")[0].timeout_multiplier == 4.0
+    assert resolve_profiles("servo", "zealous-gc")[0].timeout_multiplier == 2.0
+
+    # Ladybird-only: early-stop terminates respawning process immediately on crash marker
+    fake_lb = tmp_path / "fake_lb.py"
+    fake_lb.write_text(
+        "import sys, time\n"
+        "sys.stderr.write('VERIFICATION FAILED: x > 0 at Libraries/LibWeb/DOM/Node.cpp:42\\n')\n"
+        "sys.stderr.flush()\n"
+        "time.sleep(10)\n",
+        encoding="utf-8",
+    )
+    tc = tmp_path / "t.html"
+    tc.write_text("<html></html>")
+    res = run_single_test([sys.executable, str(fake_lb)], tc, servo_args=[], timeout=5.0, engine="ladybird")
+    assert res.status == TestStatus.NEW_CRASH
+    assert res.crash_info is not None
+    assert "VERIFICATION FAILED: x > 0" in res.crash_info.message
+    assert res.duration < 2.5
+
+
 def test_artifacts_preserve_servo_args_and_breakdown(tmp_path: Path):
     tc = tmp_path / "freedom" / "html-0001.html"
     tc.parent.mkdir(parents=True)

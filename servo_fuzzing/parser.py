@@ -133,7 +133,7 @@ PANIC_HOOK_PATTERN = re.compile(
 )
 
 STD_PANIC_PATTERN = re.compile(
-    r"thread\s+'(?P<thread>[^']+)'\s+panicked\s+at\s+(?P<path>(?:[a-zA-Z]:)?[^:\r\n]+):(?P<line>\d+)(?::(?P<col>\d+))?:\s*\r?\n(?P<message>[^\r\n]+)",
+    r"thread\s+'(?P<thread>[^']+)'(?:\s*\(\d+\))?\s+panicked\s+at\s+(?P<path>(?:[a-zA-Z]:)?[^:\r\n]+):(?P<line>\d+)(?::(?P<col>\d+))?:\s*\r?\n(?P<message>[^\r\n]+)",
     re.MULTILINE,
 )
 
