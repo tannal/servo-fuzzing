@@ -38,9 +38,14 @@ jobs:
           done
           servo-fuzzing sync --validate-only
 
-  bundle-replay:
-    name: Replay Testcase Bundle
+  daily-smoke:
+    name: Daily Fuzzing Smoke (${{ matrix.engine }})
+    needs: checks
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [servo, ladybird]
     steps:
       - uses: actions/checkout@v7
 
@@ -49,48 +54,71 @@ jobs:
           python-version: '3.11'
 
       - name: Install servo-fuzzing
-        run: pip install -e .
+        run: pip install -e .[generators]
 
-      - name: Install Servoshell Runtime Dependencies
+      - name: Install Runtime Dependencies
+        env:
+          ENGINE: ${{ matrix.engine }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libgstreamer1.0-0 \
-            libgstreamer-plugins-base1.0-0 \
-            libgstreamer-plugins-bad1.0-0 \
-            gstreamer1.0-plugins-base \
-            gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad \
-            gstreamer1.0-gl \
-            libxkbcommon0
-
-      - name: Download latest Servoshell nightly
-        run: servo-fuzzing nightly
-
-      - name: Replay Bundle (Stdlib Runner Contract)
-        env:
-          BUNDLE_VERSION: ${{ vars.BUNDLE_VERSION || 'latest' }}
-          REPLAY_TIMEOUTS: ${{ vars.REPLAY_TIMEOUTS || 'exclude' }}
-        run: |
-          python -m servo_fuzzing.runner \
-            --binary ./servo/servoshell \
-            --bundle "$BUNDLE_VERSION" \
-            --signatures signatures/rust-panic.json \
-            --timeouts "$REPLAY_TIMEOUTS" \
-            --jobs 4 \
-            --timeout 2.0 \
-            --output target/fuzzing
-
-      - name: Publish Replay Summary
-        if: always()
-        run: |
-          if [ -f target/fuzzing/report.md ]; then
-            cat target/fuzzing/report.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ENGINE" = "servo" ]; then
+            sudo apt-get install -y \
+              libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer-plugins-bad1.0-0 \
+              gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+              gstreamer1.0-gl libxkbcommon0
+          else
+            sudo apt-get install -y libegl1 libgl1 libglx0 libopengl0 libxkbcommon0 libfontconfig1 libdbus-1-3
           fi
 
-      - name: Upload Replay Artifacts
+      - name: Download Latest Nightly
+        env:
+          ENGINE: ${{ matrix.engine }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$ENGINE" = "ladybird" ]; then
+            servo-fuzzing nightly --engine ladybird --output ./ladybird --source auto || \
+            servo-fuzzing nightly --engine ladybird --output ./ladybird --source releases
+            if ! ./ladybird/ladybird --version >/dev/null 2>&1; then
+              servo-fuzzing nightly --engine ladybird --output ./ladybird --source releases
+            fi
+          else
+            servo-fuzzing nightly --engine servo --output ./servo
+          fi
+
+      - name: Run Daily Fuzzing Smoke (10/generator, 2 profiles)
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          servo-fuzzing fuzz --generate-only -n 10 -o target/smoke-gen
+          if [ "$ENGINE" = "ladybird" ]; then
+            BIN="./ladybird/ladybird"
+            SIG="signatures/ladybird-crash.json"
+            PROFILES="default,mobile"
+          else
+            BIN="./servo/servoshell"
+            SIG="signatures/rust-panic.json"
+            PROFILES="default,layout-unstable"
+          fi
+          servo-fuzzing run \
+            --engine "$ENGINE" \
+            --binary "$BIN" \
+            --signatures "$SIG" \
+            --profile "$PROFILES" \
+            --testcases target/smoke-gen \
+            --output target/smoke-out \
+            --jobs 4 \
+            --timeout 2.0 \
+            --max-duration 180 \
+            --target-timeout-rate 0.15 \
+            --generator-timeout freedom=1.5 || true
+
+      - name: Publish Smoke Summary
         if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: bundle-replay-artifacts
-          path: target/fuzzing/
+        run: |
+          if [ -f target/smoke-out/report.md ]; then
+            cat target/smoke-out/report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Smoke test did not produce target/smoke-out/report.md" >&2
+            exit 1
+          fi

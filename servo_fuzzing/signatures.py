@@ -83,7 +83,10 @@ def find_signature_by_issue(signatures: list[CrashSignature], issue: str) -> Opt
 
 
 def default_fixed_history_path(signatures_path: Path) -> Path:
-    return Path(signatures_path).with_name("fixed-history.json")
+    p = Path(signatures_path)
+    if "ladybird" in p.name.lower():
+        return p.with_name("ladybird-fixed-history.json")
+    return p.with_name("fixed-history.json")
 
 
 def find_matching_signature_entry(
@@ -151,34 +154,45 @@ def _save_corpus_repro(
     reduce_timeout: float,
     args: list[str],
     reduce_max_seconds: Optional[float] = None,
-) -> None:
+) -> dict[str, object]:
     repro_files = [
         f for f in crash_dir.iterdir()
         if f.is_file() and (f.suffix.lower() in (".html", ".htm") or f.name.endswith(".html"))
     ]
     if not repro_files:
-        return
+        return {"flaky": False, "hits": 0, "probes": 0}
     repro_file = repro_files[0]
     target_html = corpus_path / f"{entry['id']}.html"
+    orig_log = crash_dir / "output.log"
+    if orig_log.is_file():
+        shutil.copy2(orig_log, corpus_path / f"{entry['id']}.log")
+
     if reduce_binary and Path(reduce_binary).exists():
         try:
             hits = _probe_reproducibility(reduce_binary, repro_file, entry, reduce_timeout, args, probes=3)
+            probes = 3
             if hits == 0:
+                # Extra burst for timing-sensitive flaky crashes before marking unverified-flaky
+                extra_hits = _probe_reproducibility(reduce_binary, repro_file, entry, reduce_timeout, args, probes=5)
+                hits += extra_hits
+                probes += 5
                 print(
-                    f"Skipping delta reduction for {entry['id']} (0/3 repros); "
-                    f"saving original reproducer: {target_html.name}"
+                    f"Skipping delta reduction for flaky panic {entry['id']} ({hits}/{probes} repros); "
+                    f"preserving original reproducer: {target_html.name}"
                 )
                 shutil.copy2(repro_file, target_html)
-                return
+                return {"flaky": True, "hits": hits, "probes": probes}
             if hits == 1:
                 print(
                     f"Skipping delta reduction for intermittent panic {entry['id']} (1/3 repros); "
-                    f"saving original reproducer: {target_html.name}"
+                    f"preserving original reproducer: {target_html.name}"
                 )
                 shutil.copy2(repro_file, target_html)
-                return
+                return {"flaky": True, "hits": hits, "probes": probes}
 
-            print(f"Minimizing reproducer for {entry['id']} -> {target_html.name}...")
+            is_flaky = hits < probes
+            budget = min(reduce_max_seconds or 45.0, 45.0) if is_flaky else reduce_max_seconds
+            print(f"Minimizing reproducer for {entry['id']} ({hits}/{probes} repros) -> {target_html.name}...")
             from .reducer import reduce_delta_lines
             reduce_delta_lines(
                 binary=reduce_binary,
@@ -188,13 +202,49 @@ def _save_corpus_repro(
                 timeout=reduce_timeout,
                 servo_args=args,
                 attempts=1 if hits >= 3 else 2,
-                max_seconds=reduce_max_seconds,
+                max_seconds=budget,
             )
+            return {"flaky": is_flaky, "hits": hits, "probes": probes}
         except Exception as e:
             print(f"Reduction failed ({e}), saving original reproducer: {target_html.name}")
             shutil.copy2(repro_file, target_html)
+            return {"flaky": True, "hits": 0, "probes": 0}
     else:
         shutil.copy2(repro_file, target_html)
+        return {"flaky": False, "hits": 0, "probes": 0}
+
+
+def _load_crash_args(crash_dir: Path, fallback: list[str]) -> list[str]:
+    args_file = crash_dir / "servo_args.json"
+    if args_file.is_file():
+        try:
+            data = json.loads(args_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("args"), list) and data["args"]:
+                return [str(a) for a in data["args"]]
+        except (OSError, ValueError):
+            pass
+    return list(fallback)
+
+
+def _save_corpus_args(
+    corpus_path: Path,
+    sig_id: str,
+    crash_dir: Path,
+    args: list[str],
+    probe_meta: Optional[dict[str, object]] = None,
+) -> None:
+    args_file = crash_dir / "servo_args.json"
+    payload: dict = {"args": list(args)}
+    if args_file.is_file():
+        try:
+            data = json.loads(args_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                payload = data
+        except (OSError, ValueError):
+            pass
+    if probe_meta:
+        payload.update(probe_meta)
+    (corpus_path / f"{sig_id}.args.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
 def _load_corpus_drafts(corpus_path: Path) -> list[CrashSignature]:
@@ -270,6 +320,7 @@ def sync_draft_signatures(
         draft_file = crash_dir / "signature_draft.json"
         if not draft_file.is_file():
             continue
+        case_args = _load_crash_args(crash_dir, args)
 
         try:
             draft = json.loads(draft_file.read_text(encoding="utf-8"))
@@ -298,15 +349,16 @@ def sync_draft_signatures(
                     "issue": fixed_match["issue"],
                 }
                 if corpus_path:
-                    _save_corpus_repro(
+                    probe_meta = _save_corpus_repro(
                         crash_dir,
                         corpus_path,
                         reg_entry,
                         reduce_binary,
                         reduce_timeout,
-                        args,
+                        case_args,
                         reduce_max_seconds=reduce_max_seconds,
                     )
+                    _save_corpus_args(corpus_path, reg_entry["id"], crash_dir, case_args, probe_meta=probe_meta)
                 if include_regressions:
                     if corpus_path:
                         (corpus_path / f"{reg_entry['id']}.json").write_text(
@@ -343,15 +395,16 @@ def sync_draft_signatures(
         print(f"New panic signature draft: {sig_id} ({src}) -> {issue_url}")
 
         if corpus_path:
-            _save_corpus_repro(
+            probe_meta = _save_corpus_repro(
                 crash_dir,
                 corpus_path,
                 new_entry,
                 reduce_binary,
                 reduce_timeout,
-                args,
+                case_args,
                 reduce_max_seconds=reduce_max_seconds,
             )
+            _save_corpus_args(corpus_path, sig_id, crash_dir, case_args, probe_meta=probe_meta)
             (corpus_path / f"{sig_id}.json").write_text(json.dumps(new_entry, indent=2) + "\n", encoding="utf-8")
 
     if added:

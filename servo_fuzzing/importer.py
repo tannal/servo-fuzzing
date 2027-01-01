@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from .executor import TestResult, TestStatus, run_single_test, run_suite
 from .parser import generate_descriptive_name, normalize_panic_message, normalize_source_path
+from .profiles import default_args_for_engine, normalize_engine
 from .reporter import write_artifacts
 from .runner import get_servo_version
 from .signatures import (
@@ -156,10 +157,13 @@ def import_crashes(
     attempts: int = 3,
     reduce_max_seconds: Optional[float] = 120.0,
     include_regressions: bool = False,
+    engine: str = "servo",
+    servo_args: Optional[list[str]] = None,
 ) -> dict[str, Any]:
+    engine = normalize_engine(engine)
     binary_path = Path(binary).resolve()
     if not binary_path.exists() or not os.access(binary_path, os.X_OK):
-        print(f"Error: servoshell binary not found or not executable: {binary_path}")
+        print(f"Error: {engine} binary not found or not executable: {binary_path}")
         return {"fatal_error": True, "error": f"Binary not found: {binary_path}"}
 
     out_dir = (output_dir or Path("target/triage")).resolve()
@@ -193,14 +197,22 @@ def import_crashes(
             "added_signatures": [],
         }
 
-    servo_args = ["-xfz", "--enable-experimental-web-platform-features"]
+    effective_args = (
+        list(servo_args)
+        if servo_args is not None
+        else (
+            ["-xfz", "--enable-experimental-web-platform-features"]
+            if engine == "servo"
+            else default_args_for_engine(engine)
+        )
+    )
 
     # Health check
     print(f"Performing health check: {binary_path} about:blank ...")
     health = run_single_test(
         binary=binary_path,
         testcase=Path("about:blank"),
-        servo_args=servo_args,
+        servo_args=effective_args,
         timeout=10.0,
     )
     if health.status in (TestStatus.NEW_CRASH, TestStatus.ERROR):
@@ -262,13 +274,14 @@ def import_crashes(
     summary = run_suite(
         binary=binary_path,
         testcases=testcases,
-        servo_args=servo_args,
+        servo_args=effective_args,
         timeout=timeout,
         concurrency=concurrency,
         signatures=signatures,
         fixed_signatures=fixed_signatures,
         on_result=on_result,
         attempts=attempts,
+        engine=engine,
     )
 
     write_artifacts(summary, output_dir=out_dir, servo_version=servo_version)
@@ -285,7 +298,7 @@ def import_crashes(
             drafts_path=drafts_path,
             reduce_binary=binary_path if reduce else None,
             reduce_timeout=effective_reduce_timeout,
-            servo_args=servo_args,
+            servo_args=effective_args,
             fixed_history_path=history_path,
             lookup_github=lookup_github,
             reduce_max_seconds=reduce_max_seconds,

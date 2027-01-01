@@ -115,7 +115,7 @@ class TestProposals(unittest.TestCase):
             self.assertEqual(by_id["layout-overflow"]["signature"]["stack_frames"], [])
             self.assertEqual(by_id["hoisted-box"]["status"], "regression")
             self.assertEqual(by_id["hoisted-box"]["regresses_issue"], "https://github.com/servo/servo/issues/46109")
-            self.assertIn("**Regresses**: https://github.com/servo/servo/issues/46109", (out / "hoisted-box" / "issue.md").read_text())
+            self.assertIn("| **Regresses** | https://github.com/servo/servo/issues/46109 |", (out / "hoisted-box" / "issue.md").read_text())
             self.assertEqual(by_id["open-bug"]["status"], "existing_open")
             self.assertEqual(by_id["open-bug"]["issue"], "https://github.com/servo/servo/issues/49999")
             self.assertIn("crash", by_id)

@@ -155,10 +155,10 @@ class TestEvidence(unittest.TestCase):
                 {"sha": "2" * 40, "title": "layout: table cells", "score": 8, "reasons": ["adds the panic message"]},
             ])
             issue = render_issue(evidence)
-            self.assertIn("panic: Not a block context (thread Script#1, at components/layout/formatting_contexts.rs:699)", issue)
-            self.assertIn("**Reproducibility**: 3/3 runs", issue)
-            self.assertIn("Last good: `2026-11-12`", issue)
-            self.assertIn("2222222222 layout: table cells: adds the panic message", issue)
+            self.assertIn("[servo] formatting_contexts.rs:699 — Not a block context", issue)
+            self.assertIn("| **Repro** | 3/3 |", issue)
+            self.assertIn("`2026-11-12` → `2026-11-13`", issue)
+            self.assertIn("`2222222222` layout: table cells (adds the panic message)", issue)
             self.assertNotIn("script: unrelated", issue)
 
     def test_weak_suspects_are_listed_only_without_a_strong_one(self):
@@ -248,8 +248,7 @@ class TestEvidence(unittest.TestCase):
             self.assertIsNone(ev.bisect)
             self.assertEqual(ev.crashes, 1)
             rendered = render_issue(ev)
-            self.assertIn("1/3 runs (intermittent", rendered)
-            self.assertIn("re-run several times", rendered)
+            self.assertIn("1/3 (flaky / intermittent)", rendered)
 
 
 if __name__ == "__main__":

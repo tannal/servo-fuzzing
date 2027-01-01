@@ -9,8 +9,26 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .executor import DEFAULT_SERVO_ARGS, TestResult, TestStatus, run_single_test, run_suite
+from .profiles import (
+    SUPPORTED_ENGINES,
+    default_signatures_for_engine,
+    normalize_engine,
+    resolve_profiles,
+)
 from .reporter import print_cli_summary, write_artifacts
 from .signatures import default_fixed_history_path, load_signatures
+
+
+def parse_generator_timeouts(items: Optional[list[str]]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for raw in items or []:
+        if "=" not in raw:
+            continue
+        gen, val = raw.split("=", 1)
+        gen_clean = gen.strip().lower()
+        if gen_clean:
+            out[gen_clean] = float(val.strip())
+    return out
 
 
 def load_config(config_path: Path) -> dict[str, Any]:
@@ -83,9 +101,10 @@ def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
         prog="servo-fuzzing",
         description="Run Servo fuzzing test suite with crash signature matching",
     )
-    parser.add_argument("--binary", required=True, help="Path to servoshell binary")
+    parser.add_argument("--binary", required=True, help="Path to browser binary (servoshell or ladybird)")
+    parser.add_argument("--engine", choices=SUPPORTED_ENGINES, default="servo", help="Browser engine (servo or ladybird)")
     parser.add_argument("--config", default=None, help="Path to config file (.json or .toml)")
-    parser.add_argument("--signatures", default=None, help="Path to rust-panic.json signatures file")
+    parser.add_argument("--signatures", default=None, help="Path to crash signatures JSON file")
     parser.add_argument("--output", default="target/fuzzing", help="Artifacts directory (default: target/fuzzing)")
     parser.add_argument("--testcases", nargs="*", default=None, help="Direct testcase directories or HTML files")
     parser.add_argument("--bundle", default=None, help="Path or URL to testcase bundle (.tar.gz)")
@@ -98,6 +117,15 @@ def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument("-j", "--jobs", type=int, default=None, help="Number of parallel workers")
     parser.add_argument("--timeout", type=float, default=None, help="Timeout in seconds per test")
+    parser.add_argument("--profile", default=None, help="Fuzzing profile(s): name, comma-list, 'all', or 'random:N'")
+    parser.add_argument("--pref", action="append", default=None, help="Extra --pref key=val (repeatable)")
+    parser.add_argument("--servo-arg", action="append", default=None, help="Extra raw browser CLI argument (repeatable)")
+    parser.add_argument("--pref-combos", type=int, default=0, help="Append N randomized --pref combination profiles")
+    parser.add_argument("--seed", type=int, default=None, help="Random seed for --pref combination sampling")
+    parser.add_argument("--target-timeout-rate", type=float, default=None, help="Target max timeout rate (e.g. 0.15) for adaptive timeout")
+    parser.add_argument("--generator-timeout", action="append", default=None, help="Per-generator timeout override, e.g. freedom=1.5")
+    parser.add_argument("--timeout-adapt-mode", choices=["cap", "expand"], default="cap", help="Adaptive timeout direction when timeout rate exceeds target")
+    parser.add_argument("--max-duration", type=float, default=None, help="Max total wall-clock seconds for the run before stopping cleanly")
     parser.add_argument("--generate", action="store_true", help="Generate fresh testcases before running")
     parser.add_argument("--generate-count", type=int, default=100, help="Testcase count per generator")
     parser.add_argument("--auto-clone", action="store_true", default=None, help="Auto clone missing generators")
@@ -111,9 +139,10 @@ def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
 def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
 
+    engine = normalize_engine(args.engine)
     binary_path = Path(args.binary).resolve()
     if not binary_path.exists() or not os.access(binary_path, os.X_OK):
-        print(f"Error: servoshell binary not found or not executable: {binary_path}")
+        print(f"Error: {engine} binary not found or not executable: {binary_path}")
         return 2
 
     signatures_path: Optional[Path] = None
@@ -121,10 +150,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         signatures_path = Path(args.signatures).resolve()
     else:
         repo_root = Path(__file__).resolve().parent.parent
+        default_sig_rel = Path(default_signatures_for_engine(engine))
         for cand in [
-            Path.cwd() / "tests" / "fuzzing" / "signatures" / "rust-panic.json",
-            Path.cwd() / "signatures" / "rust-panic.json",
-            repo_root / "signatures" / "rust-panic.json",
+            Path.cwd() / "tests" / "fuzzing" / default_sig_rel,
+            Path.cwd() / default_sig_rel,
+            repo_root / default_sig_rel,
         ]:
             if cand.exists():
                 signatures_path = cand.resolve()
@@ -159,7 +189,36 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     timeout = args.timeout if args.timeout is not None else float(config.get("timeout_seconds", 5.0))
     concurrency = args.jobs if args.jobs is not None else int(config.get("concurrency", 4))
-    servo_args = config.get("servo_args", list(DEFAULT_SERVO_ARGS))
+    per_gen_timeouts = parse_generator_timeouts(args.generator_timeout)
+    if config.get("per_generator_timeouts") and not per_gen_timeouts:
+        per_gen_timeouts = {k: float(v) for k, v in config["per_generator_timeouts"].items()}
+    target_timeout_rate = (
+        args.target_timeout_rate
+        if args.target_timeout_rate is not None
+        else config.get("target_timeout_rate")
+    )
+
+    use_profiles = bool(
+        args.profile
+        or args.pref
+        or args.servo_arg
+        or args.pref_combos
+        or engine != "servo"
+        or config.get("profile")
+    )
+    resolved_profiles = None
+    if use_profiles:
+        resolved_profiles = resolve_profiles(
+            engine=engine,
+            profile_spec=args.profile or config.get("profile") or "default",
+            extra_args=args.servo_arg,
+            prefs=args.pref,
+            pref_combos=args.pref_combos,
+            seed=args.seed,
+        )
+        servo_args = list(resolved_profiles[0].args)
+    else:
+        servo_args = config.get("servo_args", list(DEFAULT_SERVO_ARGS))
 
     test_dirs: list[str | Path] = []
     if args.positional_testcases:
@@ -286,6 +345,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         signatures=signatures,
         fixed_signatures=fixed_signatures,
         on_result=on_result,
+        profiles=resolved_profiles,
+        engine=engine,
+        per_generator_timeouts=per_gen_timeouts or None,
+        target_timeout_rate=target_timeout_rate,
+        timeout_adapt_mode=args.timeout_adapt_mode,
+        max_duration=args.max_duration,
     )
 
     write_artifacts(summary, output_dir=output_dir, servo_version=servo_version)

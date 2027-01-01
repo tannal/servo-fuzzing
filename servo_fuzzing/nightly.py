@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import platform
 import re
@@ -17,11 +18,14 @@ import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Optional
+from typing import Any, Optional
 
 from .bundle import download_bundle
 
 DEFAULT_NIGHTLY_REPO = "servo/servo-nightly-builds"
+LADYBIRD_RELEASES_URL = "https://download.ladybird.org/releases.json"
+LADYBIRD_GITHUB_REPO = "LadybirdBrowser/ladybird"
+LADYBIRD_NIGHTLY_WORKFLOW = "nightly-lagom.yml"
 
 
 @dataclass(frozen=True)
@@ -413,6 +417,454 @@ def download_latest_nightly(
             archive_path.unlink()
 
     print(f"Installed servoshell binary at {binary}")
+    return binary
+
+
+def fetch_ladybird_releases(
+    releases_url: str = LADYBIRD_RELEASES_URL,
+    timeout: float = 30.0,
+) -> list[dict[str, Any]]:
+    """Fetch and parse Ladybird releases from `releases.json` (newest first)."""
+    for proto in ("http", "https"):
+        upper = os.environ.get(f"{proto.upper()}_PROXY")
+        if upper and not os.environ.get(f"{proto}_proxy"):
+            os.environ[f"{proto}_proxy"] = upper
+
+    req = urllib.request.Request(releases_url, headers={"User-Agent": "servo-fuzzing-nightly/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    releases = data.get("releases") if isinstance(data, dict) else None
+    if not isinstance(releases, list):
+        raise ValueError(f"Unexpected Ladybird releases.json schema from {releases_url}")
+    return releases
+
+
+def select_ladybird_download(
+    release: dict[str, Any],
+    os_override: Optional[str] = None,
+    arch_override: Optional[str] = None,
+) -> dict[str, Any]:
+    """Select the matching download entry from a Ladybird release object."""
+    os_name = normalize_os(os_override if os_override is not None else platform.system())
+    arch = normalize_arch(arch_override if arch_override is not None else platform.machine())
+    if os_override is None and arch_override is None and os_name == "macos" and arch == "x86_64":
+        if _macos_is_arm64_host():
+            arch = "aarch64"
+
+    want_platform = {"linux": "linux", "macos": "macos", "windows": "windows"}.get(os_name, os_name)
+    want_arches = {"x86_64": {"x86_64", "amd64"}, "aarch64": {"aarch64", "arm64"}}.get(arch, {arch})
+
+    for item in release.get("downloads", []):
+        plat = str(item.get("platform", "")).strip().lower()
+        item_arch = str(item.get("architecture", "")).strip().lower()
+        if plat == want_platform and item_arch in want_arches:
+            return item
+
+    raise ValueError(
+        f"No Ladybird download found for {os_name}/{arch} in release {release.get('version', 'unknown')}"
+    )
+
+
+def _gh_available() -> bool:
+    return shutil.which("gh") is not None
+
+
+def fetch_ladybird_github_runs(
+    repo: str = LADYBIRD_GITHUB_REPO,
+    workflow: str = LADYBIRD_NIGHTLY_WORKFLOW,
+    token: Optional[str] = None,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Fetch successful Ladybird nightly-lagom.yml workflow runs from GitHub (newest first)."""
+    if _gh_available() and not token:
+        res = subprocess.run(
+            [
+                "gh", "run", "list",
+                "--repo", repo,
+                "--workflow", workflow,
+                "--status", "success",
+                "--limit", str(limit),
+                "--json", "databaseId,headSha,createdAt,displayTitle",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            raw_runs = json.loads(res.stdout)
+            return [
+                {
+                    "id": r["databaseId"],
+                    "head_sha": r.get("headSha"),
+                    "created_at": r.get("createdAt"),
+                    "name": r.get("displayTitle"),
+                }
+                for r in raw_runs
+            ]
+
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "servo-fuzzing-nightly/1.0"}
+    tok = token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    url = f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs?status=success&per_page={limit}"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return [
+        {
+            "id": r["id"],
+            "head_sha": r.get("head_sha"),
+            "created_at": r.get("created_at"),
+            "name": r.get("name"),
+        }
+        for r in data.get("workflow_runs", [])
+    ]
+
+
+def fetch_ladybird_run_artifacts(
+    run_id: int,
+    repo: str = LADYBIRD_GITHUB_REPO,
+    token: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """Fetch non-expired artifacts for a Ladybird GitHub Actions run."""
+    if _gh_available() and not token:
+        res = subprocess.run(
+            ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            data = json.loads(res.stdout)
+            return [a for a in data.get("artifacts", []) if not a.get("expired")]
+
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "servo-fuzzing-nightly/1.0"}
+    tok = token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return [a for a in data.get("artifacts", []) if not a.get("expired")]
+
+
+def select_ladybird_github_artifact(
+    artifacts: list[dict[str, Any]],
+    os_override: Optional[str] = None,
+    arch_override: Optional[str] = None,
+) -> dict[str, Any]:
+    """Select the best non-debug binary artifact from a Ladybird nightly-lagom.yml run."""
+    os_name = normalize_os(os_override if os_override is not None else platform.system())
+    arch = normalize_arch(arch_override if arch_override is not None else platform.machine())
+    if os_override is None and arch_override is None and os_name == "macos" and arch == "x86_64":
+        if _macos_is_arm64_host():
+            arch = "aarch64"
+
+    names = {a.get("name", ""): a for a in artifacts if not a.get("expired")}
+
+    def _pick(patterns: list[str]) -> Optional[dict[str, Any]]:
+        for pat in patterns:
+            rx = re.compile(pat, re.IGNORECASE)
+            for name, art in names.items():
+                if rx.search(name):
+                    return art
+        return None
+
+    if os_name == "linux":
+        deb_arch = "amd64" if arch == "x86_64" else "arm64"
+        picked = _pick([
+            rf"^ladybird_[^/]*ubuntu24\.04_{deb_arch}\.deb$",
+            rf"^ladybird_[^/]*ubuntu\d+\.\d+_{deb_arch}\.deb$",
+            rf"^ladybird-.*Linux-{arch}\.AppImage$",
+        ])
+    elif os_name == "macos":
+        picked = _pick([r"^ladybird-macOS-arm64\.tar\.xz$", r"^ladybird-macOS-.*\.dmg$"])
+    else:
+        picked = _pick([r"^ladybird-Windows-x64\.zip$"])
+
+    if picked is None:
+        raise ValueError(f"No matching Ladybird GitHub artifact found for {os_name}/{arch}")
+    return picked
+
+
+def find_ladybird_binary(root: Path) -> Path:
+    root = Path(root)
+    for rel in (
+        Path("ladybird"),
+        Path("AppRun"),
+        Path("squashfs-root") / "AppRun",
+        Path("usr") / "bin" / "ladybird",
+        Path("usr") / "bin" / "Ladybird",
+        Path("Ladybird.app") / "Contents" / "MacOS" / "Ladybird",
+        Path("Ladybird.exe"),
+    ):
+        cand = root / rel
+        if cand.is_file():
+            return cand
+    for name in ("AppRun", "ladybird", "Ladybird", "Ladybird.exe"):
+        for match in sorted(root.rglob(name)):
+            if match.is_file():
+                return match
+    raise FileNotFoundError(f"ladybird binary not found in {root}")
+
+
+def extract_ladybird_archive(archive: Path, dest_dir: Path) -> Path:
+    """Extract a Ladybird AppImage, .deb, .tar.xz, .zip, or .dmg into `dest_dir`."""
+    archive = Path(archive).resolve()
+    dest_dir = Path(dest_dir).resolve()
+    dest_dir.parent.mkdir(parents=True, exist_ok=True)
+    lower = archive.name.lower()
+
+    if lower.endswith(".appimage"):
+        archive.chmod(archive.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        with tempfile.TemporaryDirectory(prefix=".ladybird-extract-", dir=dest_dir.parent) as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            subprocess.run([str(archive), "--appimage-extract"], cwd=str(tmp_path), check=True, capture_output=True)
+            extracted = tmp_path / "squashfs-root"
+            if not extracted.is_dir():
+                raise FileNotFoundError(f"AppImage extraction did not produce squashfs-root: {archive}")
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            shutil.move(str(extracted), str(dest_dir))
+
+        apprun = dest_dir / "AppRun"
+        if apprun.is_file():
+            apprun.chmod(apprun.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            wrapper = dest_dir / "ladybird"
+            wrapper.write_text(
+                '#!/bin/sh\nexec "$(dirname "$0")/AppRun" "$@"\n',
+                encoding="utf-8",
+            )
+            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            return wrapper
+        return find_ladybird_binary(dest_dir)
+
+    if lower.endswith(".deb"):
+        with tempfile.TemporaryDirectory(prefix=".ladybird-deb-", dir=dest_dir.parent) as tmp_dir:
+            stage = Path(tmp_dir) / "stage"
+            stage.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["dpkg-deb", "-x", str(archive), str(stage)], check=True, capture_output=True)
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            shutil.move(str(stage), str(dest_dir))
+
+        inner_bin = find_ladybird_binary(dest_dir)
+        inner_bin.chmod(inner_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        rel_bin = inner_bin.relative_to(dest_dir)
+        wrapper = dest_dir / "ladybird"
+        if wrapper.resolve() != inner_bin.resolve():
+            wrapper.write_text(
+                '#!/bin/sh\n'
+                'DIR="$(cd "$(dirname "$0")" && pwd)"\n'
+                'export LD_LIBRARY_PATH="$DIR/usr/lib:$DIR/usr/lib/x86_64-linux-gnu:$DIR/usr/lib/aarch64-linux-gnu:${LD_LIBRARY_PATH:-}"\n'
+                'export XDG_DATA_DIRS="$DIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"\n'
+                f'exec "$DIR/{rel_bin.as_posix()}" "$@"\n',
+                encoding="utf-8",
+            )
+            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            return wrapper
+        return inner_bin
+
+    if lower.endswith(".tar.xz") or lower.endswith(".tar.gz") or lower.endswith(".tgz"):
+        with tempfile.TemporaryDirectory(prefix=".ladybird-tar-", dir=dest_dir.parent) as tmp_dir:
+            stage = Path(tmp_dir) / "stage"
+            stage.mkdir(parents=True, exist_ok=True)
+            with tarfile.open(archive, "r:*") as tar:
+                tar.extractall(stage)
+            payload = _unwrap_single_root(stage)
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            shutil.move(str(payload), str(dest_dir))
+        return find_ladybird_binary(dest_dir)
+
+    if lower.endswith(".zip"):
+        with tempfile.TemporaryDirectory(prefix=".ladybird-zip-", dir=dest_dir.parent) as tmp_dir:
+            stage = Path(tmp_dir) / "stage"
+            stage.mkdir(parents=True, exist_ok=True)
+            _extract_zip(archive, stage)
+            # GitHub Actions artifact zips often wrap a single .deb/.tar.xz/.AppImage
+            inner_files = [p for p in stage.rglob("*") if p.is_file()]
+            if len(inner_files) == 1 and inner_files[0].name.lower().endswith(
+                (".deb", ".appimage", ".tar.xz", ".tar.gz", ".dmg")
+            ):
+                return extract_ladybird_archive(inner_files[0], dest_dir)
+            payload = _unwrap_single_root(stage)
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            shutil.move(str(payload), str(dest_dir))
+        return find_ladybird_binary(dest_dir)
+
+    if lower.endswith(".dmg"):
+        with tempfile.TemporaryDirectory(prefix=".ladybird-extract-", dir=dest_dir.parent) as tmp_dir:
+            stage = Path(tmp_dir) / "stage"
+            stage.mkdir(parents=True, exist_ok=True)
+            _extract_dmg(archive, stage)
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            shutil.move(str(stage), str(dest_dir))
+        return find_ladybird_binary(dest_dir)
+
+    raise ValueError(f"Unsupported Ladybird archive format: {archive.name}")
+
+
+def _download_ladybird_from_github(
+    output_dir: Path,
+    tag: str = "latest",
+    repo: str = LADYBIRD_GITHUB_REPO,
+    workflow: str = LADYBIRD_NIGHTLY_WORKFLOW,
+    os_override: Optional[str] = None,
+    arch_override: Optional[str] = None,
+    token: Optional[str] = None,
+    download_only: bool = False,
+    keep_archive: bool = False,
+) -> Path:
+    runs = fetch_ladybird_github_runs(repo=repo, workflow=workflow, token=token, limit=20)
+    if not runs:
+        raise ValueError(f"No successful {workflow} runs found in {repo}")
+
+    tag_clean = (tag or "latest").strip()
+    if tag_clean.lower() == "latest":
+        run = runs[0]
+    else:
+        run = next(
+            (r for r in runs if str(r["id"]) == tag_clean or (r.get("head_sha") or "").startswith(tag_clean)),
+            None,
+        )
+        if run is None:
+            raise ValueError(f"Ladybird GitHub run {tag_clean!r} not found in recent {workflow} runs")
+
+    artifacts = fetch_ladybird_run_artifacts(run["id"], repo=repo, token=token)
+    art = select_ladybird_github_artifact(artifacts, os_override=os_override, arch_override=arch_override)
+    art_name = art["name"]
+    print(f"Ladybird GitHub nightly run {run['id']} ({(run.get('head_sha') or '')[:10]}) -> {art_name}")
+
+    output_dir = Path(output_dir).resolve()
+    output_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    if _gh_available() and not token:
+        with tempfile.TemporaryDirectory(prefix=".ladybird-gh-", dir=output_dir.parent) as tmp_dl:
+            subprocess.run(
+                [
+                    "gh", "run", "download", str(run["id"]),
+                    "--repo", repo,
+                    "--name", art_name,
+                    "--dir", tmp_dl,
+                ],
+                check=True,
+            )
+            dl_files = [p for p in Path(tmp_dl).rglob("*") if p.is_file()]
+            if not dl_files:
+                raise FileNotFoundError(f"gh run download produced no files for artifact {art_name}")
+            target_file = dl_files[0]
+            if download_only:
+                output_dir.mkdir(parents=True, exist_ok=True)
+                dest = output_dir / target_file.name
+                shutil.move(str(target_file), str(dest))
+                print(f"Saved Ladybird artifact to {dest}")
+                return dest
+            binary = extract_ladybird_archive(target_file, output_dir)
+            print(f"Installed ladybird binary at {binary}")
+            return binary
+
+    tok = token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if not tok:
+        raise ValueError("GitHub token or authenticated `gh` CLI is required to download GitHub Actions artifacts")
+
+    archive_url = f"https://api.github.com/repos/{repo}/actions/artifacts/{art['id']}/zip"
+    archive_path = (output_dir if download_only else output_dir.parent) / f"{art_name}.zip"
+    if download_only:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    download_bundle(url=archive_url, output_path=archive_path, token=tok, timeout=180.0)
+    if download_only:
+        print(f"Saved Ladybird artifact zip to {archive_path}")
+        return archive_path
+    try:
+        binary = extract_ladybird_archive(archive_path, output_dir)
+    finally:
+        if not keep_archive and archive_path.exists():
+            archive_path.unlink()
+    print(f"Installed ladybird binary at {binary}")
+    return binary
+
+
+def download_ladybird_nightly(
+    output_dir: Path = Path("ladybird"),
+    tag: str = "latest",
+    releases_url: str = LADYBIRD_RELEASES_URL,
+    os_override: Optional[str] = None,
+    arch_override: Optional[str] = None,
+    verify: bool = True,
+    download_only: bool = False,
+    keep_archive: bool = False,
+    source: str = "auto",
+    token: Optional[str] = None,
+) -> Path:
+    """Download Ladybird nightly, preferring GitHub `nightly-lagom.yml` via `gh`/API with `releases.json` fallback."""
+    src = (source or "auto").strip().lower()
+    if src in ("auto", "github"):
+        try:
+            return _download_ladybird_from_github(
+                output_dir=output_dir,
+                tag=tag,
+                os_override=os_override,
+                arch_override=arch_override,
+                token=token,
+                download_only=download_only,
+                keep_archive=keep_archive,
+            )
+        except Exception as exc:
+            if src == "github":
+                raise
+            print(f"Notice: GitHub nightly-lagom.yml download unavailable ({exc}); falling back to {releases_url}")
+
+    releases = fetch_ladybird_releases(releases_url=releases_url)
+    if not releases:
+        raise ValueError(f"No Ladybird releases found at {releases_url}")
+
+    tag_clean = (tag or "latest").strip()
+    if tag_clean.lower() == "latest":
+        release = releases[0]
+    else:
+        release = next((r for r in releases if r.get("version") == tag_clean), None)
+        if release is None:
+            avail = ", ".join(r.get("version", "?") for r in releases[:5])
+            raise ValueError(f"Ladybird release {tag_clean!r} not found (available: {avail})")
+
+    item = select_ladybird_download(release, os_override=os_override, arch_override=arch_override)
+    url = item["url"]
+    name = item["name"]
+    expected_sha = item.get("sha256")
+    output_dir = Path(output_dir).resolve()
+
+    print(f"Ladybird release: {release.get('version')} ({release.get('published', '')})")
+    print(f"Release URL: {url}")
+
+    if download_only:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        archive_path = output_dir / name
+    else:
+        archive_path = output_dir.parent / name
+
+    download_bundle(url=url, output_path=archive_path, timeout=180.0)
+
+    if verify and expected_sha:
+        verify_sha256(archive_path, expected_sha)
+        print(f"Verified SHA256: {expected_sha}")
+
+    if download_only:
+        print(f"Saved Ladybird archive to {archive_path}")
+        return archive_path
+
+    try:
+        binary = extract_ladybird_archive(archive_path, output_dir)
+    finally:
+        if not keep_archive and archive_path.exists():
+            archive_path.unlink()
+
+    print(f"Installed ladybird binary at {binary}")
     return binary
 
 

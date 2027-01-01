@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from .executor import DEFAULT_SERVO_ARGS, SuiteSummary, TestResult, TestStatus
 from .parser import CrashInfo, generate_descriptive_name, normalize_panic_message, normalize_source_path
@@ -31,7 +31,12 @@ def make_signature_draft(crash: CrashInfo, issue_url: str = "https://github.com/
     }
 
 
-def make_github_issue_draft(result: TestResult, servo_version: str = "latest", cmd_args: str = _DEFAULT_CMD_ARGS) -> str:
+def make_github_issue_draft(
+    result: TestResult,
+    servo_version: str = "latest",
+    cmd_args: Optional[str] = None,
+    engine: str = "servo",
+) -> str:
     crash = result.crash_info
     if crash:
         loc = f"at {crash.source_file}" + (f":{crash.line}" if crash.line else "")
@@ -45,6 +50,13 @@ def make_github_issue_draft(result: TestResult, servo_version: str = "latest", c
     except Exception:
         testcase_content = f"<!-- Failed to read {result.testcase} -->"
 
+    effective_args = cmd_args if cmd_args is not None else (
+        " ".join(result.servo_args) if result.servo_args else _DEFAULT_CMD_ARGS
+    )
+    bin_label = "ladybird" if engine == "ladybird" else "servoshell"
+    ver_label = "Ladybird Version" if engine == "ladybird" else "Servo Version"
+    sig_file = "signatures/ladybird-crash.json" if engine == "ladybird" else "signatures/rust-panic.json"
+
     lines = [
         f"### Title: `{title}`",
         "",
@@ -55,15 +67,15 @@ def make_github_issue_draft(result: TestResult, servo_version: str = "latest", c
         testcase_content.strip(),
         "```",
         "",
-        f"**Command**: `servoshell {cmd_args} {result.testcase.name}`",
-        f"**Servo Version**: `{servo_version}`",
+        f"**Command**: `{bin_label} {effective_args} {result.testcase.name}`",
+        f"**{ver_label}**: `{servo_version}`",
         "",
         "#### Backtrace / Output:",
         "```text",
         result.combined_output.strip() or "(no output captured)",
         "```",
         "",
-        "#### Draft Signature for `signatures/rust-panic.json`:",
+        f"#### Draft Signature for `{sig_file}`:",
         "```json",
     ]
 
@@ -107,10 +119,30 @@ def print_cli_summary(summary: SuiteSummary) -> None:
     print(f"Passed            : {summary.passed}")
     print(f"Known Crashes     : {summary.known_crashes} (ignored existing issues)")
     print(f"Regressions       : {summary.regressions} ({len(unique_reg)} unique closed issues reappeared)")
-    print(f"Timeouts          : {summary.timeouts}")
+    print(f"Timeouts          : {summary.timeouts} ({summary.timeout_rate * 100:.1f}%)")
     print(f"Errors            : {summary.errors}")
     print(f"New / Unknown     : {summary.new_crashes} ({len(unique_new)} unique)")
     print(f"Execution Time    : {summary.duration:.2f} seconds")
+    gen_stats = summary.breakdown_by_generator()
+    if len(gen_stats) > 1 or (len(gen_stats) == 1 and "unknown" not in gen_stats):
+        print("-" * 72)
+        print("Per-Generator Timeout & Crash Breakdown:")
+        for gen_name, st in gen_stats.items():
+            print(
+                f"  {gen_name:10s}: total={st['total']:4d} pass={st['passed']:4d} "
+                f"timeout={st['timeouts']:4d} ({st['timeout_rate']*100:5.1f}%) "
+                f"known={st['known_crashes']:3d} new={st['new_crashes']:3d} avg={st['avg_duration']:.2f}s"
+            )
+    prof_stats = summary.breakdown_by_profile()
+    if len(prof_stats) > 1 or (len(prof_stats) == 1 and "default" not in prof_stats):
+        print("-" * 72)
+        print("Per-Profile Breakdown:")
+        for prof_name, st in prof_stats.items():
+            print(
+                f"  {prof_name:18s}: total={st['total']:4d} pass={st['passed']:4d} "
+                f"timeout={st['timeouts']:4d} ({st['timeout_rate']*100:5.1f}%) "
+                f"known={st['known_crashes']:3d} new={st['new_crashes']:3d}"
+            )
     print("=" * 72)
 
     if summary.known_crashes > 0:
@@ -203,12 +235,19 @@ def write_artifacts(summary: SuiteSummary, output_dir: Path, servo_version: str 
             "panic_message": r.crash_info.message if r.crash_info else None,
             "source_file": r.crash_info.source_file if r.crash_info else None,
             "line": r.crash_info.line if r.crash_info else None,
+            "profile": r.profile,
+            "generator": r.generator,
+            "servo_args": r.servo_args,
         }
         if id(r) in crash_dirs:
             entry["crash_dir"] = crash_dirs[id(r)]
         summary_results.append(entry)
 
+    gen_stats = summary.breakdown_by_generator()
+    prof_stats = summary.breakdown_by_profile()
+
     summary_data = {
+        "engine": getattr(summary, "engine", "servo"),
         "total": summary.total,
         "passed": summary.passed,
         "known_crashes": summary.known_crashes,
@@ -217,15 +256,19 @@ def write_artifacts(summary: SuiteSummary, output_dir: Path, servo_version: str 
         "new_crashes": summary.new_crashes,
         "unique_new_crashes": len(unique_new),
         "timeouts": summary.timeouts,
+        "timeout_rate": round(summary.timeout_rate, 4),
         "errors": summary.errors,
         "duration": summary.duration,
         "success": summary.is_success,
+        "by_generator": gen_stats,
+        "by_profile": prof_stats,
         "results": summary_results,
     }
     (output_dir / "summary.json").write_text(json.dumps(summary_data, indent=2), encoding="utf-8")
 
+    engine_title = "Ladybird" if getattr(summary, "engine", "servo") == "ladybird" else "Servo"
     md_lines = [
-        "# Servo Fuzzing Test Results",
+        f"# {engine_title} Fuzzing Test Results",
         "",
         f"- **Status**: {'PASSED' if summary.is_success else 'FAILED'}",
         f"- **Total Tests**: {summary.total}",
@@ -234,10 +277,38 @@ def write_artifacts(summary: SuiteSummary, output_dir: Path, servo_version: str 
         f"- **Historical Regressions**: {summary.regressions} ({len(unique_reg)} unique)",
         f"- **New Crashes (Total)**: {summary.new_crashes}",
         f"- **Unique New Panics**: {len(unique_new)}",
-        f"- **Timeouts**: {summary.timeouts}",
+        f"- **Timeouts**: {summary.timeouts} ({summary.timeout_rate * 100:.1f}%)",
         f"- **Duration**: {summary.duration:.2f}s",
         "",
     ]
+
+    if gen_stats and (len(gen_stats) > 1 or "unknown" not in gen_stats):
+        md_lines.extend([
+            "## Breakdown by Generator",
+            "",
+            "| Generator | Total | Passed | Timeouts | Timeout Rate | Known | New | Avg Time |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ])
+        for gname, st in gen_stats.items():
+            md_lines.append(
+                f"| `{gname}` | {st['total']} | {st['passed']} | {st['timeouts']} | "
+                f"{st['timeout_rate']*100:.1f}% | {st['known_crashes']} | {st['new_crashes']} | {st['avg_duration']:.2f}s |"
+            )
+        md_lines.append("")
+
+    if prof_stats and (len(prof_stats) > 1 or "default" not in prof_stats):
+        md_lines.extend([
+            "## Breakdown by Profile",
+            "",
+            "| Profile | Total | Passed | Timeouts | Timeout Rate | Known | New |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ])
+        for pname, st in prof_stats.items():
+            md_lines.append(
+                f"| `{pname}` | {st['total']} | {st['passed']} | {st['timeouts']} | "
+                f"{st['timeout_rate']*100:.1f}% | {st['known_crashes']} | {st['new_crashes']} |"
+            )
+        md_lines.append("")
 
     if unique_reg:
         md_lines.extend([
@@ -298,16 +369,26 @@ def write_artifacts(summary: SuiteSummary, output_dir: Path, servo_version: str 
     if actionable:
         new_crashes_dir = output_dir / "new_crashes"
         new_crashes_dir.mkdir(parents=True, exist_ok=True)
+        engine_name = getattr(summary, "engine", "servo")
         for r, _count in actionable:
             case_dir = new_crashes_dir / crash_dirs[id(r)]
             case_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy2(r.testcase, case_dir / r.testcase.name)
             (case_dir / "output.log").write_text(r.combined_output, encoding="utf-8")
+            if r.servo_args:
+                (case_dir / "servo_args.json").write_text(
+                    json.dumps(
+                        {"engine": engine_name, "profile": r.profile or "default", "args": list(r.servo_args)},
+                        indent=2,
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
             if r.crash_info:
                 issue_url = r.matched_issue or "https://github.com/servo/servo/issues/TODO"
                 draft_sig = make_signature_draft(r.crash_info, issue_url=issue_url)
                 (case_dir / "signature_draft.json").write_text(
                     json.dumps(draft_sig, indent=2) + "\n", encoding="utf-8"
                 )
-            issue_text = make_github_issue_draft(r, servo_version=servo_version)
+            issue_text = make_github_issue_draft(r, servo_version=servo_version, engine=engine_name)
             (case_dir / "github_issue_draft.md").write_text(issue_text + "\n", encoding="utf-8")
