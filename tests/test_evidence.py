@@ -248,7 +248,7 @@ class TestEvidence(unittest.TestCase):
             self.assertIsNone(ev.bisect)
             self.assertEqual(ev.crashes, 1)
             rendered = render_issue(ev)
-            self.assertIn("1/3 (intermittent)", rendered)
+            self.assertIn("1/3 (flaky / intermittent)", rendered)
 
 
 if __name__ == "__main__":

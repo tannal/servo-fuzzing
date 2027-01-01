@@ -64,6 +64,7 @@ class Evidence:
     snippet: Optional[dict[str, Any]] = None
     regresses_issue: Optional[str] = None
     engine: str = "servo"
+    flaky: bool = False
 
     @property
     def crash(self) -> Optional[CrashInfo]:
@@ -250,8 +251,8 @@ def render_issue(evidence: Evidence, analysis: Optional[str] = None) -> str:
         content = f"<!-- Failed to read {evidence.testcase} -->"
 
     repro_str = f"{evidence.crashes}/{evidence.attempts}"
-    if evidence.attempts > 1 and evidence.crashes < evidence.attempts:
-        repro_str += " (intermittent)"
+    if evidence.flaky or (evidence.attempts > 1 and evidence.crashes < evidence.attempts):
+        repro_str += " (flaky / intermittent)"
 
     loc_full = (
         f"`{crash.source_file}:{crash.line}`" if (crash and crash.line) else (f"`{crash.source_file}`" if crash else "unknown")
@@ -396,6 +397,7 @@ def gather_evidence(
         original=original,
         regresses_issue=regresses_issue,
         engine=engine,
+        flaky=(attempts > 1 and len(crashing) < attempts),
     )
     crash = evidence.crash
     fetch_json, fetch_text = github_fetchers(token)

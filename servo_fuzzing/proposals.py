@@ -44,15 +44,22 @@ def _clean_frames(frames: list[str]) -> list[str]:
     return [f for f in frames if f and f.strip() and f != PLACEHOLDER_FRAME]
 
 
-def _find_reproducer_args(corpus_dir: Path, draft_id: str) -> Optional[list[str]]:
+def _find_reproducer_meta(corpus_dir: Path, draft_id: str) -> dict[str, Any]:
     args_file = corpus_dir / f"{draft_id}.args.json"
     if args_file.is_file():
         try:
             data = json.loads(args_file.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and isinstance(data.get("args"), list) and data["args"]:
-                return [str(a) for a in data["args"]]
+            if isinstance(data, dict):
+                return data
         except (OSError, ValueError):
             pass
+    return {}
+
+
+def _find_reproducer_args(corpus_dir: Path, draft_id: str) -> Optional[list[str]]:
+    data = _find_reproducer_meta(corpus_dir, draft_id)
+    if isinstance(data.get("args"), list) and data["args"]:
+        return [str(a) for a in data["args"]]
     return None
 
 
@@ -178,14 +185,44 @@ def propose_panics(
         if is_regression:
             cleaned_sig["issue"] = regresses_issue or cleaned_sig["issue"]
 
+        repro_meta = _find_reproducer_meta(corpus_dir, draft_id)
         repro_args = _find_reproducer_args(corpus_dir, draft_id)
         try:
             evidence = gather(repro, regresses_issue=regresses_issue, servo_args=repro_args)
         except TypeError:
             evidence = gather(repro, regresses_issue=regresses_issue)
+
+        captured_log = corpus_dir / f"{draft_id}.log"
+        if evidence is None and captured_log.is_file():
+            # Preserve flaky crashes observed during fuzzing even when immediate replay hits 0/N
+            from .executor import DEFAULT_SERVO_ARGS, TestResult, TestStatus
+            from .parser import parse_crash
+
+            raw_log = captured_log.read_text(encoding="utf-8", errors="replace")
+            parsed_crash = parse_crash(raw_log)
+            evidence = Evidence(
+                testcase=repro,
+                result=TestResult(
+                    testcase=repro,
+                    status=TestStatus.NEW_CRASH,
+                    combined_output=raw_log,
+                    crash_info=parsed_crash,
+                    servo_args=repro_args or list(DEFAULT_SERVO_ARGS),
+                ),
+                servo_version="unknown (captured during fuzzing)",
+                servo_args=repro_args or list(DEFAULT_SERVO_ARGS),
+                attempts=int(repro_meta.get("probes") or 3),
+                crashes=int(repro_meta.get("hits") or 0),
+                regresses_issue=regresses_issue,
+                flaky=True,
+            )
+            print(f"[PROPOSE] {draft_id} -> preserved as flaky crash from captured log (0 replay hits)")
+
         if evidence is None:
             print(f"Skipping {draft_id}: reproducer {repro.name} no longer crashes")
             continue
+        is_flaky = bool(evidence.flaky or repro_meta.get("flaky") or (evidence.attempts > 1 and evidence.crashes < evidence.attempts))
+        evidence.flaky = is_flaky
         if evidence.crash:
             if (
                 normalize_panic_message(evidence.crash.message) != normalize_panic_message(msg)
@@ -205,6 +242,7 @@ def propose_panics(
         proposal_data = {
             "id": proposal_id,
             "status": status,
+            "flaky": is_flaky,
             "target_repo": target_repo,
             "issue": cleaned_sig["issue"] if is_regression else None,
             "regresses_issue": regresses_issue,
@@ -397,6 +435,8 @@ def file_upstream_issues(
                 labels.append(lbl)
         if status == "regression" and "regression" not in labels:
             labels.append("regression")
+        if prop.get("flaky") and "flaky" not in labels:
+            labels.append("flaky")
         issue_url = poster(repo, title, body, labels, auth_token)
         print(f"Filed issue for {sig['id']}: {issue_url}")
 

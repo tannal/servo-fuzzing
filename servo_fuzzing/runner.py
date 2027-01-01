@@ -125,6 +125,7 @@ def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--target-timeout-rate", type=float, default=None, help="Target max timeout rate (e.g. 0.15) for adaptive timeout")
     parser.add_argument("--generator-timeout", action="append", default=None, help="Per-generator timeout override, e.g. freedom=1.5")
     parser.add_argument("--timeout-adapt-mode", choices=["cap", "expand"], default="cap", help="Adaptive timeout direction when timeout rate exceeds target")
+    parser.add_argument("--max-duration", type=float, default=None, help="Max total wall-clock seconds for the run before stopping cleanly")
     parser.add_argument("--generate", action="store_true", help="Generate fresh testcases before running")
     parser.add_argument("--generate-count", type=int, default=100, help="Testcase count per generator")
     parser.add_argument("--auto-clone", action="store_true", default=None, help="Auto clone missing generators")
@@ -349,6 +350,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         per_generator_timeouts=per_gen_timeouts or None,
         target_timeout_rate=target_timeout_rate,
         timeout_adapt_mode=args.timeout_adapt_mode,
+        max_duration=args.max_duration,
     )
 
     write_artifacts(summary, output_dir=output_dir, servo_version=servo_version)

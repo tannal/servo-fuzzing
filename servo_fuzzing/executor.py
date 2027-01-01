@@ -499,8 +499,10 @@ def run_suite(
     min_timeout: float = 1.0,
     max_timeout: float = 6.0,
     timeout_adapt_mode: str = "cap",
+    max_duration: Optional[float] = None,
 ) -> SuiteSummary:
     start_time = time.perf_counter()
+    deadline = (start_time + max_duration) if (max_duration is not None and max_duration > 0) else None
     summary = SuiteSummary(total=len(testcases), engine=engine)
     workers = concurrency if concurrency > 0 else (os.cpu_count() or 4)
     completed_count = 0
@@ -541,7 +543,10 @@ def run_suite(
             )
             future_to_case[fut] = tc
 
+        budget_reached = False
         for future in as_completed(future_to_case):
+            if future.cancelled():
+                continue
             result = future.result()
             completed_count += 1
             summary.results.append(result)
@@ -562,5 +567,12 @@ def run_suite(
             if on_result:
                 on_result(result, completed_count, len(testcases))
 
+            if deadline is not None and not budget_reached and time.perf_counter() >= deadline:
+                budget_reached = True
+                for pending in future_to_case:
+                    if not pending.done():
+                        pending.cancel()
+
+    summary.total = len(summary.results)
     summary.duration = time.perf_counter() - start_time
     return summary

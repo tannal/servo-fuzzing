@@ -23,6 +23,11 @@ on:
         required: false
         default: '2.0'
         type: string
+      max_minutes:
+        description: 'Configurable wall-clock budget per fuzz shard in minutes (default: 60)'
+        required: false
+        default: '60'
+        type: string
       target_timeout_rate:
         description: 'Target max timeout rate (e.g. 0.15) for adaptive timeout control'
         required: false
@@ -207,6 +212,7 @@ jobs:
           ENGINE: ${{ needs.plan-matrix.outputs.engine }}
           PROFILE: ${{ matrix.profile }}
           TIMEOUT_VAL: ${{ inputs.timeout || '2.0' }}
+          MAX_MINUTES: ${{ inputs.max_minutes || '60' }}
           TARGET_TO_RATE: ${{ inputs.target_timeout_rate || '0.15' }}
         run: |
           if [ "$ENGINE" = "ladybird" ]; then
@@ -222,6 +228,7 @@ jobs:
             EXTRA_COMBOS="--pref-combos 3"
           fi
 
+          MAX_SEC=$((MAX_MINUTES * 60))
           servo-fuzzing run \
             --engine "$ENGINE" \
             --binary "$BIN" \
@@ -231,6 +238,7 @@ jobs:
             --output target/triage \
             --jobs 4 \
             --timeout "$TIMEOUT_VAL" \
+            --max-duration "$MAX_SEC" \
             --target-timeout-rate "$TARGET_TO_RATE" \
             --generator-timeout freedom=1.5 \
             $EXTRA_COMBOS || true
@@ -311,6 +319,7 @@ jobs:
         with:
           name: triage-shard-${{ matrix.profile }}
           path: target/triage
+          retention-days: 90
 
   triage-and-propose:
     name: Aggregate, Minimize, Bisect & Propose (${{ needs.plan-matrix.outputs.engine }})

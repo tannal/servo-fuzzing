@@ -99,6 +99,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         runner_args.extend(["--generator-timeout", gt])
     if args.timeout_adapt_mode:
         runner_args.extend(["--timeout-adapt-mode", args.timeout_adapt_mode])
+    if args.max_duration is not None:
+        runner_args.extend(["--max-duration", str(args.max_duration)])
     if args.generate:
         runner_args.append("--generate")
     if args.generate_count:
@@ -477,6 +479,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_run.add_argument("--target-timeout-rate", type=float, default=None, help="Target max timeout rate (e.g. 0.15)")
     p_run.add_argument("--generator-timeout", action="append", default=None, help="Per-generator timeout override, e.g. freedom=1.5")
     p_run.add_argument("--timeout-adapt-mode", choices=["cap", "expand"], default="cap")
+    p_run.add_argument("--max-duration", type=float, default=None, help="Max total wall-clock seconds for the run")
     p_run.add_argument("--generate", action="store_true", help="Generate fresh tests before running")
     p_run.add_argument("--generate-count", type=int, default=100, help="Test cases per tool if --generate is set")
     p_run.add_argument("--dry-run", action="store_true", help="Validate config without running tests")
