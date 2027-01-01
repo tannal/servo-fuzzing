@@ -4,6 +4,8 @@ import argparse
 import math
 import os
 import signal
+import subprocess
+import tarfile
 import tempfile
 import threading
 from pathlib import Path
@@ -16,6 +18,46 @@ from .profiles import SUPPORTED_ENGINES, normalize_engine, resolve_profiles
 from .reporter import print_cli_summary, write_artifacts
 from .runner import get_servo_version, parse_generator_timeouts
 from .signatures import default_fixed_history_path, load_signatures
+
+
+def upload_corpus_for_triage(
+    corpus: Path,
+    engine: str = "servo",
+    repo: Optional[str] = None,
+    tag: str = "incoming",
+) -> bool:
+    """Package `corpus` and upload to the `incoming` release, then dispatch `triage.yml`."""
+    htmls = sorted(corpus.rglob("*.html")) if corpus.is_dir() else []
+    if not htmls:
+        print(f"No new panic corpus in {corpus}; skipping upload.", flush=True)
+        return False
+
+    target_repo = repo or os.environ.get("SERVO_FUZZING_REPO", "tannal/servo-fuzzing")
+    asset = corpus.parent / "new-panic-corpus.tar.gz"
+    with tarfile.open(asset, "w:gz") as tar:
+        for item in sorted(corpus.iterdir()):
+            tar.add(item, arcname=item.name)
+
+    view = subprocess.run(["gh", "release", "view", tag, "--repo", target_repo], capture_output=True, check=False)
+    if view.returncode == 0:
+        subprocess.run(["gh", "release", "upload", tag, str(asset), "--repo", target_repo, "--clobber"], check=True)
+    else:
+        subprocess.run(
+            ["gh", "release", "create", tag, str(asset), "--repo", target_repo, "--prerelease", "--title", "Incoming Crash Bundle"],
+            check=True,
+        )
+    subprocess.run(
+        [
+            "gh", "workflow", "run", "triage.yml", "--repo", target_repo,
+            "-f", f"release_tag={tag}",
+            "-f", f"asset_name={asset.name}",
+            "-f", f"engine={engine}",
+            "-f", "source=source:continuous",
+        ],
+        check=True,
+    )
+    print(f"Uploaded {len(htmls)} crash reproducer(s) and triggered triage.yml on {target_repo}.", flush=True)
+    return True
 
 
 def run_campaign(args: argparse.Namespace, stop: threading.Event) -> int:
@@ -121,6 +163,8 @@ def run_campaign(args: argparse.Namespace, stop: threading.Event) -> int:
         if args.iterations == 0 or iteration < args.iterations:
             stop.wait(args.pause)
 
+    if getattr(args, "upload", False) and found_crash:
+        upload_corpus_for_triage(corpus, engine=engine)
     return 1 if found_crash else 0
 
 

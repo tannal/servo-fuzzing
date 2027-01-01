@@ -252,11 +252,12 @@ class TestNightlyDownloader(unittest.TestCase):
             self.assertFalse(archive_file.exists())
 
     def test_cli_script_print_target(self):
-        repo_root = Path(__file__).resolve().parent.parent
         res = subprocess.run(
             [
                 sys.executable,
-                str(repo_root / "download-latest-nightly.py"),
+                "-m",
+                "servo_fuzzing",
+                "nightly",
                 "--print-target",
                 "--os",
                 "macos",

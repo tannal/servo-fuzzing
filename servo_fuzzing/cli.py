@@ -170,6 +170,7 @@ def cmd_fuzz(args: argparse.Namespace) -> int:
         freedom_path=args.freedom_path,
         minerva_path=args.minerva_path,
         clone=auto_clone,
+        upload=args.upload,
     )
     stop = threading.Event()
     received: list[int] = []
@@ -369,10 +370,10 @@ def cmd_nightly(args: argparse.Namespace) -> int:
     try:
         if engine == "ladybird":
             if args.print_target:
-                releases = fetch_ladybird_releases(releases_url=args.releases_url)
+                releases = fetch_ladybird_releases()
                 rel = releases[0] if args.tag == "latest" else next(r for r in releases if r.get("version") == args.tag)
                 item = select_ladybird_download(rel, os_override=args.os_override, arch_override=args.arch_override)
-                print(f"engine=ladybird")
+                print("engine=ladybird")
                 print(f"version={rel.get('version')}")
                 print(f"asset={item.get('name')}")
                 print(f"url={item.get('url')}")
@@ -381,7 +382,6 @@ def cmd_nightly(args: argparse.Namespace) -> int:
             download_ladybird_nightly(
                 output_dir=out_dir,
                 tag=args.tag,
-                releases_url=args.releases_url,
                 os_override=args.os_override,
                 arch_override=args.arch_override,
                 verify=not args.no_verify,
@@ -486,6 +486,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_fuzz.add_argument("--setup-only", action="store_true", help="Only clone/setup generators and exit")
     p_fuzz.add_argument("--status", action="store_true", help="Show generator installation status and exit")
     p_fuzz.add_argument("--no-clone", action="store_true", help="Do not auto-clone missing generators")
+    p_fuzz.add_argument("--upload", action="store_true", help="Upload new panic corpus to incoming release and trigger triage.yml")
     p_fuzz.add_argument("--iterations", type=int, default=0, help="Campaign rounds to run (0 = continuous)")
     p_fuzz.add_argument("-j", "--jobs", type=int, default=4, help="Parallel worker threads")
     p_fuzz.add_argument("--timeout", type=float, default=5.0, help="Per-test timeout in seconds")
@@ -561,7 +562,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_nightly.add_argument("-o", "--output", default=None, help="Destination directory (default: servo or ladybird)")
     p_nightly.add_argument("--tag", default="latest", help="Nightly release tag/version (default: latest)")
     p_nightly.add_argument("--repo", default=DEFAULT_NIGHTLY_REPO, help="GitHub releases repo (Servo)")
-    p_nightly.add_argument("--releases-url", default=LADYBIRD_RELEASES_URL, help="Ladybird releases.json URL")
     p_nightly.add_argument("--source", choices=["auto", "github", "releases"], default="auto", help="Ladybird nightly source (auto prefers GitHub nightly-lagom.yml)")
     p_nightly.add_argument("--os", dest="os_override", default=None, help="Override OS (linux, macos, windows)")
     p_nightly.add_argument("--arch", dest="arch_override", default=None, help="Override arch (x86_64, aarch64)")
