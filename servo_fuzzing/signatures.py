@@ -83,7 +83,10 @@ def find_signature_by_issue(signatures: list[CrashSignature], issue: str) -> Opt
 
 
 def default_fixed_history_path(signatures_path: Path) -> Path:
-    return Path(signatures_path).with_name("fixed-history.json")
+    p = Path(signatures_path)
+    if "ladybird" in p.name.lower():
+        return p.with_name("ladybird-fixed-history.json")
+    return p.with_name("fixed-history.json")
 
 
 def find_matching_signature_entry(
@@ -197,6 +200,31 @@ def _save_corpus_repro(
         shutil.copy2(repro_file, target_html)
 
 
+def _load_crash_args(crash_dir: Path, fallback: list[str]) -> list[str]:
+    args_file = crash_dir / "servo_args.json"
+    if args_file.is_file():
+        try:
+            data = json.loads(args_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("args"), list) and data["args"]:
+                return [str(a) for a in data["args"]]
+        except (OSError, ValueError):
+            pass
+    return list(fallback)
+
+
+def _save_corpus_args(corpus_path: Path, sig_id: str, crash_dir: Path, args: list[str]) -> None:
+    args_file = crash_dir / "servo_args.json"
+    payload: dict = {"args": list(args)}
+    if args_file.is_file():
+        try:
+            data = json.loads(args_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                payload = data
+        except (OSError, ValueError):
+            pass
+    (corpus_path / f"{sig_id}.args.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
 def _load_corpus_drafts(corpus_path: Path) -> list[CrashSignature]:
     """Drafts stored beside the reproducers of earlier runs as `<id>.json`."""
     entries: list[CrashSignature] = []
@@ -270,6 +298,7 @@ def sync_draft_signatures(
         draft_file = crash_dir / "signature_draft.json"
         if not draft_file.is_file():
             continue
+        case_args = _load_crash_args(crash_dir, args)
 
         try:
             draft = json.loads(draft_file.read_text(encoding="utf-8"))
@@ -304,9 +333,10 @@ def sync_draft_signatures(
                         reg_entry,
                         reduce_binary,
                         reduce_timeout,
-                        args,
+                        case_args,
                         reduce_max_seconds=reduce_max_seconds,
                     )
+                    _save_corpus_args(corpus_path, reg_entry["id"], crash_dir, case_args)
                 if include_regressions:
                     if corpus_path:
                         (corpus_path / f"{reg_entry['id']}.json").write_text(
@@ -349,9 +379,10 @@ def sync_draft_signatures(
                 new_entry,
                 reduce_binary,
                 reduce_timeout,
-                args,
+                case_args,
                 reduce_max_seconds=reduce_max_seconds,
             )
+            _save_corpus_args(corpus_path, sig_id, crash_dir, case_args)
             (corpus_path / f"{sig_id}.json").write_text(json.dumps(new_entry, indent=2) + "\n", encoding="utf-8")
 
     if added:

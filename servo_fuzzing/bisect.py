@@ -15,13 +15,19 @@ from .executor import DEFAULT_SERVO_ARGS, TestStatus, run_single_test
 from .github_sync import _github_headers
 from .nightly import (
     DEFAULT_NIGHTLY_REPO,
+    LADYBIRD_RELEASES_URL,
     default_nightly_asset,
+    extract_ladybird_archive,
     extract_nightly_archive,
+    fetch_ladybird_releases,
+    find_ladybird_binary,
     find_servoshell_binary,
+    select_ladybird_download,
 )
 
 DEFAULT_ASSET = default_nightly_asset()
 UPSTREAM_REPO = "servo/servo"
+LADYBIRD_UPSTREAM_REPO = "LadybirdBrowser/ladybird"
 _SHA_RE = re.compile(r"servo/servo@([0-9a-f]{7,40})")
 _NIGHTLY_TAG_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -31,6 +37,8 @@ class Nightly:
     tag: str
     sha: Optional[str]
     asset_url: str
+    engine: str = "servo"
+    sha256: Optional[str] = None
 
 
 @dataclass
@@ -41,6 +49,8 @@ class BisectResult:
 
     @property
     def compare_url(self) -> Optional[str]:
+        if self.last_good.engine == "ladybird":
+            return f"https://github.com/{LADYBIRD_UPSTREAM_REPO}/compare/{self.last_good.tag}...{self.first_bad.tag}"
         if self.last_good.sha and self.first_bad.sha:
             return f"https://github.com/{UPSTREAM_REPO}/compare/{self.last_good.sha}...{self.first_bad.sha}"
         return None
@@ -98,19 +108,52 @@ def fetch_nightlies(
     return nightlies
 
 
+def fetch_ladybird_nightlies(
+    releases_url: str = LADYBIRD_RELEASES_URL,
+    os_override: Optional[str] = None,
+    arch_override: Optional[str] = None,
+) -> list[Nightly]:
+    """Return Ladybird builds from `releases.json`, oldest first."""
+    releases = fetch_ladybird_releases(releases_url=releases_url)
+    nightlies: list[Nightly] = []
+    for rel in releases:
+        version = rel.get("version")
+        if not version:
+            continue
+        try:
+            dl = select_ladybird_download(rel, os_override=os_override, arch_override=arch_override)
+        except ValueError:
+            continue
+        nightlies.append(
+            Nightly(
+                tag=str(version),
+                sha=str(version),
+                asset_url=dl["url"],
+                engine="ladybird",
+                sha256=dl.get("sha256"),
+            )
+        )
+    # releases.json is newest-first; reverse so oldest is first
+    nightlies.reverse()
+    return nightlies
+
+
 def _find_servoshell(root: Path) -> Path:
     return find_servoshell_binary(root)
 
 
 def _archive_suffix(asset_url: str) -> str:
     lower = asset_url.rsplit("/", 1)[-1].lower()
-    for ext in (".tar.gz", ".tgz", ".zip", ".dmg"):
+    for ext in (".tar.gz", ".tgz", ".zip", ".dmg", ".appimage"):
         if lower.endswith(ext):
             return ext
     return Path(lower).suffix or ".tar.gz"
 
 
 def build_dir_for(nightly: Nightly, cache_dir: Path) -> Path:
+    if nightly.engine == "ladybird":
+        asset = nightly.asset_url.rsplit("/", 1)[-1]
+        return cache_dir / "ladybird" / asset / nightly.tag
     owner_repo = "/".join(nightly.asset_url.split("/")[3:5])
     asset = nightly.asset_url.rsplit("/", 1)[-1]
     return cache_dir / owner_repo.replace("/", "_") / asset / nightly.tag
@@ -118,18 +161,21 @@ def build_dir_for(nightly: Nightly, cache_dir: Path) -> Path:
 
 def install_nightly(nightly: Nightly, cache_dir: Path, token: Optional[str] = None) -> Path:
     build_dir = build_dir_for(nightly, cache_dir)
+    finder = find_ladybird_binary if nightly.engine == "ladybird" else _find_servoshell
     try:
-        return _find_servoshell(build_dir)
+        return finder(build_dir)
     except FileNotFoundError:
         pass
     suffix = _archive_suffix(nightly.asset_url)
     archive = download_bundle(
         nightly.asset_url,
         build_dir.with_name(f"{nightly.tag}{suffix}"),
-        token=token,
-        timeout=120,
+        token=token if nightly.engine != "ladybird" else None,
+        timeout=180,
     )
     try:
+        if nightly.engine == "ladybird":
+            return extract_ladybird_archive(archive, build_dir)
         return extract_nightly_archive(archive, build_dir)
     finally:
         if archive.exists():
@@ -261,13 +307,23 @@ def run_bisect(
     asset_name: str = DEFAULT_ASSET,
     token: Optional[str] = None,
     keep_builds: bool = False,
+    engine: str = "servo",
 ) -> tuple[BisectResult, list[str]]:
     cache_dir = Path(cache_dir).resolve()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    nightlies = fetch_nightlies(repo=repo, asset_name=asset_name, token=token, oldest=good)
-    if bad:
-        nightlies = [n for n in nightlies if n.tag <= bad]
-    print(f"Found {len(nightlies)} nightlies with {asset_name}: {nightlies[0].tag} .. {nightlies[-1].tag}")
+    if engine == "ladybird":
+        nightlies = fetch_ladybird_nightlies()
+        if good:
+            nightlies = [n for n in nightlies if n.tag >= good]
+        if bad:
+            nightlies = [n for n in nightlies if n.tag <= bad]
+    else:
+        nightlies = fetch_nightlies(repo=repo, asset_name=asset_name, token=token, oldest=good)
+        if bad:
+            nightlies = [n for n in nightlies if n.tag <= bad]
+    if not nightlies:
+        raise ValueError(f"No {engine} nightlies available for bisect")
+    print(f"Found {len(nightlies)} {engine} nightlies: {nightlies[0].tag} .. {nightlies[-1].tag}")
 
     def is_bad(nightly: Nightly) -> bool:
         binary = install_nightly(nightly, cache_dir, token=token)
@@ -279,7 +335,7 @@ def run_bisect(
 
     result = bisect_nightlies(nightlies, is_bad, good=good, bad=bad)
     try:
-        commits = fetch_commit_range(result, token=token)
+        commits = fetch_commit_range(result, token=token) if engine == "servo" else []
     except Exception as exc:
         print(f"Warning: could not fetch commit range: {exc}")
         commits = []

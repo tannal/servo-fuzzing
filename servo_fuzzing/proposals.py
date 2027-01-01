@@ -44,6 +44,18 @@ def _clean_frames(frames: list[str]) -> list[str]:
     return [f for f in frames if f and f.strip() and f != PLACEHOLDER_FRAME]
 
 
+def _find_reproducer_args(corpus_dir: Path, draft_id: str) -> Optional[list[str]]:
+    args_file = corpus_dir / f"{draft_id}.args.json"
+    if args_file.is_file():
+        try:
+            data = json.loads(args_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("args"), list) and data["args"]:
+                return [str(a) for a in data["args"]]
+        except (OSError, ValueError):
+            pass
+    return None
+
+
 def _find_reproducer(corpus_dir: Path, draft_id: str) -> Optional[Path]:
     flat = corpus_dir / f"{draft_id}.html"
     if flat.is_file():
@@ -166,7 +178,11 @@ def propose_panics(
         if is_regression:
             cleaned_sig["issue"] = regresses_issue or cleaned_sig["issue"]
 
-        evidence = gather(repro, regresses_issue=regresses_issue)
+        repro_args = _find_reproducer_args(corpus_dir, draft_id)
+        try:
+            evidence = gather(repro, regresses_issue=regresses_issue, servo_args=repro_args)
+        except TypeError:
+            evidence = gather(repro, regresses_issue=regresses_issue)
         if evidence is None:
             print(f"Skipping {draft_id}: reproducer {repro.name} no longer crashes")
             continue

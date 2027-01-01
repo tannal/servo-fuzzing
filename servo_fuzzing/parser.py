@@ -47,6 +47,14 @@ def normalize_source_path(path_str: str) -> str:
     if servo_match:
         return servo_match.group(1)
 
+    # Ladybird / SerenityOS C++ source paths
+    ladybird_match = re.search(
+        r"((?:Libraries|Services|AK|UI|Meta|Tests|Base)/.+\.(?:cpp|cc|cxx|h|hpp|c))",
+        clean,
+    )
+    if ladybird_match:
+        return ladybird_match.group(1)
+
     return clean.lstrip("./")
 
 
@@ -131,6 +139,27 @@ STD_PANIC_PATTERN = re.compile(
 
 FATAL_SIGNAL_PATTERN = re.compile(
     r"(?:Segmentation fault|Illegal instruction|Aborted|Bus error)(?:\s*\(core dumped\))?",
+    re.MULTILINE,
+)
+
+# Ladybird / SerenityOS VERIFY(...), VERIFY_NOT_REACHED(), ASSERTION FAILED, ASAN/UBSan
+LADYBIRD_VERIFY_PATTERN = re.compile(
+    r"(?:VERIFICATION FAILED|ASSERTION FAILED):\s*(?P<message>[^\r\n]+?)\s+at\s+(?P<path>(?:[a-zA-Z]:)?[^:\r\n]+):(?P<line>\d+)(?::(?P<col>\d+))?",
+    re.MULTILINE,
+)
+
+LADYBIRD_CRASH_PROCESS_PATTERN = re.compile(
+    r"(?:WebContent|RequestServer|ImageDecoder|ladybird-render|ladybird-gpu|ladybird-net)\s+process\s+crashed[^\r\n]*",
+    re.MULTILINE,
+)
+
+ASAN_SUMMARY_PATTERN = re.compile(
+    r"SUMMARY:\s*(?P<message>(?:AddressSanitizer|UndefinedBehaviorSanitizer|ThreadSanitizer|MemorySanitizer):[^\r\n]+)",
+    re.MULTILINE,
+)
+
+UBSAN_PATTERN = re.compile(
+    r"(?P<path>[^\s:\r\n]+\.(?:cpp|cc|cxx|h|hpp|c|rs)):(?P<line>\d+):(?P<col>\d+):\s+runtime error:\s+(?P<message>[^\r\n]+)",
     re.MULTILINE,
 )
 
@@ -274,6 +303,62 @@ def parse_crash(output: str) -> Optional[CrashInfo]:
             thread=std_match.group("thread"),
             line=std_match.group("line"),
             col=std_match.group("col"),
+        )
+
+    lb_verify = LADYBIRD_VERIFY_PATTERN.search(output)
+    if lb_verify:
+        return CrashInfo(
+            message=f"VERIFICATION FAILED: {lb_verify.group('message').strip()}",
+            source_file=normalize_source_path(lb_verify.group("path").strip()),
+            stack_frames=extract_stack_frames(output),
+            thread=None,
+            line=int(lb_verify.group("line")) if lb_verify.group("line") else None,
+            column=int(lb_verify.group("col")) if lb_verify.group("col") else None,
+            raw_source=lb_verify.group("path").strip(),
+            raw_output=output,
+        )
+
+    ubsan_match = UBSAN_PATTERN.search(output)
+    if ubsan_match:
+        return CrashInfo(
+            message=f"runtime error: {ubsan_match.group('message').strip()}",
+            source_file=normalize_source_path(ubsan_match.group("path").strip()),
+            stack_frames=extract_stack_frames(output),
+            thread=None,
+            line=int(ubsan_match.group("line")) if ubsan_match.group("line") else None,
+            column=int(ubsan_match.group("col")) if ubsan_match.group("col") else None,
+            raw_source=ubsan_match.group("path").strip(),
+            raw_output=output,
+        )
+
+    asan_match = ASAN_SUMMARY_PATTERN.search(output)
+    if asan_match:
+        msg = asan_match.group("message").strip()
+        src_match = re.search(r"([^\s:]+\.(?:cpp|cc|cxx|h|hpp|c|rs)):(\d+)", msg)
+        src = normalize_source_path(src_match.group(1)) if src_match else "<sanitizer>"
+        line_no = int(src_match.group(2)) if src_match else None
+        return CrashInfo(
+            message=msg,
+            source_file=src,
+            stack_frames=extract_stack_frames(output),
+            thread=None,
+            line=line_no,
+            column=None,
+            raw_source=src_match.group(1) if src_match else "<sanitizer>",
+            raw_output=output,
+        )
+
+    lb_proc = LADYBIRD_CRASH_PROCESS_PATTERN.search(output)
+    if lb_proc:
+        return CrashInfo(
+            message=lb_proc.group(0).strip(),
+            source_file="<ladybird-process>",
+            stack_frames=extract_stack_frames(output),
+            thread=None,
+            line=None,
+            column=None,
+            raw_source="<ladybird-process>",
+            raw_output=output,
         )
 
     signal_match = FATAL_SIGNAL_PATTERN.search(output)

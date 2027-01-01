@@ -12,28 +12,52 @@ from typing import Optional
 from .collect import collect_panics
 from .executor import TestStatus, run_single_test, run_suite
 from .generators import GeneratorManager
+from .profiles import SUPPORTED_ENGINES, normalize_engine, resolve_profiles
 from .reporter import print_cli_summary, write_artifacts
-from .runner import get_servo_version
+from .runner import get_servo_version, parse_generator_timeouts
 from .signatures import default_fixed_history_path, load_signatures
 
 
 def run_campaign(args: argparse.Namespace, stop: threading.Event) -> int:
+    engine = normalize_engine(getattr(args, "engine", "servo"))
     binary = Path(args.binary).resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise ValueError(f"Servo binary is not executable: {binary}")
+        raise ValueError(f"{engine} binary is not executable: {binary}")
     if args.count <= 0 or args.jobs <= 0 or args.iterations < 0:
         raise ValueError("count/jobs must be positive; iterations must be zero or positive")
     if not math.isfinite(args.timeout) or args.timeout <= 0 or not math.isfinite(args.pause) or args.pause < 0:
         raise ValueError("timeout must be positive and pause nonnegative, both finite")
 
     sig_path = Path(args.signatures)
-    signatures = load_signatures(sig_path)
+    signatures = load_signatures(sig_path) if sig_path.exists() else []
     history_path = default_fixed_history_path(sig_path)
     fixed_signatures = load_signatures(history_path) if history_path.exists() else []
-    servo_args = args.servo_arg or ["-xfz", "--enable-experimental-web-platform-features"]
+
+    profile_spec = getattr(args, "profile", None)
+    prefs = getattr(args, "pref", None)
+    pref_combos = int(getattr(args, "pref_combos", 0) or 0)
+    seed = getattr(args, "seed", None)
+    per_gen_timeouts = parse_generator_timeouts(getattr(args, "generator_timeout", None))
+    target_timeout_rate = getattr(args, "target_timeout_rate", None)
+    timeout_adapt_mode = getattr(args, "timeout_adapt_mode", "cap")
+
+    resolved_profiles = None
+    if profile_spec or prefs or pref_combos or engine != "servo":
+        resolved_profiles = resolve_profiles(
+            engine=engine,
+            profile_spec=profile_spec or "default",
+            extra_args=args.servo_arg,
+            prefs=prefs,
+            pref_combos=pref_combos,
+            seed=seed,
+        )
+        servo_args = list(resolved_profiles[0].args)
+    else:
+        servo_args = args.servo_arg or ["-xfz", "--enable-experimental-web-platform-features"]
+
     health = run_single_test(binary=binary, testcase=Path("about:blank"), servo_args=servo_args, timeout=10)
     if health.status != TestStatus.PASS:
-        raise ValueError(f"Servo health check failed: {health.combined_output or health.error_message}")
+        raise ValueError(f"{engine} health check failed: {health.combined_output or health.error_message}")
 
     manager = GeneratorManager(
         generators_dir=Path(args.generators_dir).resolve() if args.generators_dir else None,
@@ -80,6 +104,11 @@ def run_campaign(args: argparse.Namespace, stop: threading.Event) -> int:
                 concurrency=args.jobs,
                 signatures=signatures,
                 fixed_signatures=fixed_signatures,
+                profiles=resolved_profiles,
+                engine=engine,
+                per_generator_timeouts=per_gen_timeouts or None,
+                target_timeout_rate=target_timeout_rate,
+                timeout_adapt_mode=timeout_adapt_mode,
             )
             write_artifacts(summary, report, servo_version=version)
             copied = collect_panics(report, corpus)
@@ -98,6 +127,7 @@ def run_campaign(args: argparse.Namespace, stop: threading.Event) -> int:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Continuous fuzzing campaign")
     parser.add_argument("--binary", default="./servo/servoshell")
+    parser.add_argument("--engine", choices=SUPPORTED_ENGINES, default="servo")
     parser.add_argument(
         "--signatures",
         default=str(Path(__file__).resolve().parent.parent / "signatures/rust-panic.json"),
@@ -109,7 +139,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--jobs", "-j", type=int, default=4)
     parser.add_argument("--timeout", type=float, default=5.0)
     parser.add_argument("--pause", type=float, default=1.0)
-    parser.add_argument("--servo-arg", action="append", help="Servo arguments")
+    parser.add_argument("--servo-arg", action="append", help="Extra browser arguments")
+    parser.add_argument("--profile", default=None, help="Fuzzing profile(s): name, comma-list, 'all', or 'random:N'")
+    parser.add_argument("--pref", action="append", default=None, help="Extra --pref key=val (repeatable)")
+    parser.add_argument("--pref-combos", type=int, default=0, help="Append N randomized --pref combination profiles")
+    parser.add_argument("--seed", type=int, default=None, help="Random seed for --pref combination sampling")
+    parser.add_argument("--target-timeout-rate", type=float, default=None, help="Target max timeout rate (e.g. 0.15)")
+    parser.add_argument("--generator-timeout", action="append", default=None, help="Per-generator timeout override")
+    parser.add_argument("--timeout-adapt-mode", choices=["cap", "expand"], default="cap")
     parser.add_argument("--generators-dir")
     for name in ("domato", "freedom", "minerva"):
         parser.add_argument(f"--{name}-path")

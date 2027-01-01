@@ -5,10 +5,28 @@ on:
     - cron: '0 2 * * *'
   workflow_dispatch:
     inputs:
-      per_generator:
-        description: 'Testcases per generator in the published bundle (total = 3x)'
+      engine:
+        description: 'Target browser engine to fuzz (daily schedule uses servo)'
         required: false
-        default: '400'
+        default: 'servo'
+        type: choice
+        options:
+          - servo
+          - ladybird
+      per_generator:
+        description: 'Testcases per generator per profile shard (total per shard = 3x)'
+        required: false
+        default: '500'
+        type: string
+      timeout:
+        description: 'Per-test timeout in seconds'
+        required: false
+        default: '2.0'
+        type: string
+      target_timeout_rate:
+        description: 'Target max timeout rate (e.g. 0.15) for adaptive timeout control'
+        required: false
+        default: '0.15'
         type: string
       bundle_timeouts:
         description: 'Timeout policy for packed bundle (default = repo var or exclude)'
@@ -43,6 +61,7 @@ permissions:
 jobs:
   sync-signatures:
     name: Sync Upstream B-fuzzing Signatures
+    if: ${{ (inputs.engine || 'servo') == 'servo' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -86,11 +105,32 @@ jobs:
           branch: "automated/sync-fuzzing-signatures"
           delete-branch: true
 
-  fuzz-and-bundle:
-    name: Fuzz, Triage & Publish Bundle
+  plan-matrix:
+    name: Plan Fuzzing Matrix
     runs-on: ubuntu-latest
     outputs:
-      proposals: ${{ steps.triage.outputs.found }}
+      engine: ${{ steps.plan.outputs.engine }}
+      profiles: ${{ steps.plan.outputs.profiles }}
+    steps:
+      - id: plan
+        env:
+          ENGINE: ${{ inputs.engine || 'servo' }}
+        run: |
+          echo "engine=$ENGINE" >> "$GITHUB_OUTPUT"
+          if [ "$ENGINE" = "ladybird" ]; then
+            echo 'profiles=["default","test-internals","mobile","no-cache-no-zygote"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'profiles=["default","stable","layout-unstable","parallel-layout","accessibility","dom-unstable"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  fuzz-shard:
+    name: Fuzz (${{ needs.plan-matrix.outputs.engine }} / ${{ matrix.profile }})
+    needs: plan-matrix
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJson(needs.plan-matrix.outputs.profiles) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -101,23 +141,44 @@ jobs:
       - name: Install servo-fuzzing
         run: pip install -e .[generators]
 
-      - name: Install Servoshell Runtime Dependencies
+      - name: Install Browser Runtime Dependencies
+        env:
+          ENGINE: ${{ needs.plan-matrix.outputs.engine }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libgstreamer1.0-0 \
-            libgstreamer-plugins-base1.0-0 \
-            libgstreamer-plugins-bad1.0-0 \
-            gstreamer1.0-plugins-base \
-            gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad \
-            gstreamer1.0-gl \
-            libxkbcommon0
+          if [ "$ENGINE" = "servo" ]; then
+            sudo apt-get install -y \
+              libgstreamer1.0-0 \
+              libgstreamer-plugins-base1.0-0 \
+              libgstreamer-plugins-bad1.0-0 \
+              gstreamer1.0-plugins-base \
+              gstreamer1.0-plugins-good \
+              gstreamer1.0-plugins-bad \
+              gstreamer1.0-gl \
+              libxkbcommon0
+          else
+            sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+          fi
 
-      - name: Download latest Servoshell
-        run: servo-fuzzing nightly
+      - name: Download Latest Browser Nightly
+        env:
+          ENGINE: ${{ needs.plan-matrix.outputs.engine }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$ENGINE" = "ladybird" ]; then
+            servo-fuzzing nightly --engine ladybird --output ./ladybird --source auto || \
+            servo-fuzzing nightly --engine ladybird --output ./ladybird --source releases
+            if ! ./ladybird/ladybird --version >/dev/null 2>&1; then
+              echo "::warning::GitHub .deb build missing system libs; falling back to self-contained AppImage from releases.json"
+              servo-fuzzing nightly --engine ladybird --output ./ladybird --source releases
+            fi
+          else
+            servo-fuzzing nightly --engine servo --output ./servo
+          fi
 
       - name: Refresh Signatures from servo/servo
+        if: ${{ needs.plan-matrix.outputs.engine == 'servo' }}
         env:
           GITHUB_TOKEN: ""
           GH_TOKEN: ""
@@ -129,11 +190,12 @@ jobs:
 
       - name: Generate Testcases
         env:
-          INPUT_PER_GEN: ${{ inputs.per_generator || '400' }}
+          INPUT_PER_GEN: ${{ inputs.per_generator || '500' }}
           BUNDLE_TIMEOUTS: ${{ (inputs.bundle_timeouts != 'default' && inputs.bundle_timeouts) || vars.BUNDLE_TIMEOUTS || 'exclude' }}
+          PROFILE: ${{ matrix.profile }}
         run: |
           PER_GEN="$INPUT_PER_GEN"
-          if [ "$BUNDLE_TIMEOUTS" = "exclude" ]; then
+          if [ "$PROFILE" = "default" ] && [ "$BUNDLE_TIMEOUTS" = "exclude" ]; then
             GEN_COUNT=$((PER_GEN * 3 / 2))
           else
             GEN_COUNT="$PER_GEN"
@@ -141,70 +203,52 @@ jobs:
           servo-fuzzing fuzz --generate-only -n "$GEN_COUNT" -o target/generated
 
       - name: Run Generated Testcases
+        env:
+          ENGINE: ${{ needs.plan-matrix.outputs.engine }}
+          PROFILE: ${{ matrix.profile }}
+          TIMEOUT_VAL: ${{ inputs.timeout || '2.0' }}
+          TARGET_TO_RATE: ${{ inputs.target_timeout_rate || '0.15' }}
         run: |
+          if [ "$ENGINE" = "ladybird" ]; then
+            BIN="./ladybird/ladybird"
+            SIG="signatures/ladybird-crash.json"
+          else
+            BIN="./servo/servoshell"
+            SIG="signatures/rust-panic.json"
+          fi
+
+          EXTRA_COMBOS=""
+          if [ "$PROFILE" = "dom-unstable" ] || [ "$PROFILE" = "no-cache-no-zygote" ]; then
+            EXTRA_COMBOS="--pref-combos 3"
+          fi
+
           servo-fuzzing run \
-            --binary ./servo/servoshell \
-            --signatures signatures/rust-panic.json \
+            --engine "$ENGINE" \
+            --binary "$BIN" \
+            --signatures "$SIG" \
+            --profile "$PROFILE" \
             --testcases target/generated \
             --output target/triage \
-            --timeout 2.0 || true
+            --jobs 4 \
+            --timeout "$TIMEOUT_VAL" \
+            --target-timeout-rate "$TARGET_TO_RATE" \
+            --generator-timeout freedom=1.5 \
+            $EXTRA_COMBOS || true
 
-      - name: Triage, Minimize & Propose New Panics
-        id: triage
+      - name: Pack & Publish Versioned Balanced Bundle (Servo Default Shard)
+        if: ${{ needs.plan-matrix.outputs.engine == 'servo' && matrix.profile == 'default' }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TARGET_REPO: ${{ vars.UPSTREAM_ISSUE_REPO || github.repository }}
-        run: |
-          if [ -d "target/triage/new_crashes" ]; then
-            servo-fuzzing triage \
-              --from-triage target/triage \
-              --binary ./servo/servoshell \
-              --signatures signatures/rust-panic.json \
-              --history signatures/fixed-history.json \
-              --corpus target/panic-corpus \
-              --proposals target/proposals \
-              --repo "$TARGET_REPO" \
-              --reduce-timeout 2.0 \
-              --lookup-github \
-              --propose \
-              --bisect
-          fi
-          if [ -f "target/proposals/proposals.json" ]; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Upload Panic Proposals
-        if: steps.triage.outputs.found == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: panic-proposals
-          path: target/proposals
-
-      - name: Package New Panic Corpus
-        if: always()
-        run: |
-          if [ -d target/panic-corpus ] && find target/panic-corpus -name '*.html' -print -quit | grep -q .; then
-            tar -czf target/new-panic-corpus.tar.gz -C target/panic-corpus .
-          fi
-
-      - name: Upload New Panic Corpus
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: new-panic-corpus
-          path: target/new-panic-corpus.tar.gz
-          if-no-files-found: ignore
-
-      - name: Pack Versioned Balanced Bundle
-        id: pack-bundle
-        env:
-          INPUT_PER_GEN: ${{ inputs.per_generator || '400' }}
+          INPUT_PER_GEN: ${{ inputs.per_generator || '500' }}
           BUNDLE_TIMEOUTS: ${{ (inputs.bundle_timeouts != 'default' && inputs.bundle_timeouts) || vars.BUNDLE_TIMEOUTS || 'exclude' }}
           MAX_TIMEOUTS: ${{ inputs.max_timeout_tests || '150' }}
           EXPLICIT_VERSION: ${{ inputs.bundle_version || '' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           PER_GEN="$INPUT_PER_GEN"
+          if [ "$PER_GEN" -gt 400 ]; then
+            PER_GEN=400
+          fi
           MAX_TESTS=$((PER_GEN * 3))
           SERVO_VER="$(./servo/servoshell --version 2>/dev/null || echo unknown)"
 
@@ -241,52 +285,159 @@ jobs:
           cp "$VERSIONED_TAR" "$LATEST_TAR"
           tar -xzf "$VERSIONED_TAR" -C target manifest.json
 
-          echo "bundle_tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "versioned_tar=$VERSIONED_TAR" >> "$GITHUB_OUTPUT"
-
-      - name: Publish Versioned & Latest Releases
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BUNDLE_TAG: ${{ steps.pack-bundle.outputs.bundle_tag }}
-          VERSIONED_TAR: ${{ steps.pack-bundle.outputs.versioned_tar }}
-        run: |
           ASSETS="$VERSIONED_TAR target/fuzz-bundle-latest.tar.gz target/manifest.json"
-          if [ -f target/new-panic-corpus.tar.gz ]; then
-            ASSETS="$ASSETS target/new-panic-corpus.tar.gz"
-          fi
-          gh release upload "$BUNDLE_TAG" $ASSETS --clobber || \
-          gh release create "$BUNDLE_TAG" $ASSETS \
+          gh release upload "$TAG" $ASSETS --clobber || \
+          gh release create "$TAG" $ASSETS \
             --latest \
-            --title "Fuzzing Bundle $BUNDLE_TAG" \
-            --notes "Balanced fuzzing bundle ($BUNDLE_TAG) generated from domato, freedom, and minerva."
+            --title "Fuzzing Bundle $TAG" \
+            --notes "Balanced fuzzing bundle ($TAG) generated from domato, freedom, and minerva."
 
-          LATEST_ASSETS="target/fuzz-bundle-latest.tar.gz target/manifest.json"
-          if [ -f target/new-panic-corpus.tar.gz ]; then
-            LATEST_ASSETS="$LATEST_ASSETS target/new-panic-corpus.tar.gz"
-          fi
-          gh release upload latest $LATEST_ASSETS --clobber || \
-          gh release create latest $LATEST_ASSETS \
+          gh release upload latest target/fuzz-bundle-latest.tar.gz target/manifest.json --clobber || \
+          gh release create latest target/fuzz-bundle-latest.tar.gz target/manifest.json \
             --title "Latest Fuzzing Bundle & Panic Corpus" \
-            --notes "Rolling pointer to $BUNDLE_TAG." || true
+            --notes "Rolling pointer to $TAG." || true
 
-      - name: Publish Step Summary & Artifacts
+      - name: Publish Shard Summary
         if: always()
         run: |
           if [ -f "target/triage/report.md" ]; then
+            echo "## Shard: ${{ needs.plan-matrix.outputs.engine }} / ${{ matrix.profile }}" >> "$GITHUB_STEP_SUMMARY"
             cat target/triage/report.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Upload Triage Reports
+      - name: Upload Shard Triage Reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: triage-reports
+          name: triage-shard-${{ matrix.profile }}
           path: target/triage
+
+  triage-and-propose:
+    name: Aggregate, Minimize, Bisect & Propose (${{ needs.plan-matrix.outputs.engine }})
+    needs: [plan-matrix, fuzz-shard]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    outputs:
+      proposals: ${{ steps.triage.outputs.found }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install servo-fuzzing
+        run: pip install -e .
+
+      - name: Download All Shard Reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: triage-shard-*
+          path: target/shards
+
+      - name: Merge New Crashes Across Shards
+        id: merge
+        run: |
+          mkdir -p target/merged-triage/new_crashes
+          COUNT=0
+          for shard in target/shards/triage-shard-*; do
+            [ -d "$shard/new_crashes" ] || continue
+            SHARD_NAME="$(basename "$shard")"
+            for case_dir in "$shard"/new_crashes/*; do
+              [ -d "$case_dir" ] || continue
+              CASE_NAME="$(basename "$case_dir")"
+              cp -r "$case_dir" "target/merged-triage/new_crashes/${SHARD_NAME}--${CASE_NAME}"
+              COUNT=$((COUNT + 1))
+            done
+          done
+          echo "Merged $COUNT new crash dir(s) across all shards."
+          if [ "$COUNT" -gt 0 ]; then
+            echo "has_crashes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Browser Runtime & Nightly (Only If Crashes Found)
+        if: steps.merge.outputs.has_crashes == 'true'
+        env:
+          ENGINE: ${{ needs.plan-matrix.outputs.engine }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get update
+          if [ "$ENGINE" = "servo" ]; then
+            sudo apt-get install -y \
+              libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer-plugins-bad1.0-0 \
+              gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+              gstreamer1.0-gl libxkbcommon0
+            servo-fuzzing nightly --engine servo --output ./servo
+          else
+            sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+            servo-fuzzing nightly --engine ladybird --output ./ladybird --source auto || \
+            servo-fuzzing nightly --engine ladybird --output ./ladybird --source releases
+            if ! ./ladybird/ladybird --version >/dev/null 2>&1; then
+              servo-fuzzing nightly --engine ladybird --output ./ladybird --source releases
+            fi
+          fi
+
+      - name: Triage, Minimize & Propose New Panics
+        id: triage
+        if: steps.merge.outputs.has_crashes == 'true'
+        env:
+          ENGINE: ${{ needs.plan-matrix.outputs.engine }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_REPO: ${{ vars.UPSTREAM_ISSUE_REPO || github.repository }}
+        run: |
+          if [ "$ENGINE" = "ladybird" ]; then
+            BIN="./ladybird/ladybird"
+            SIG="signatures/ladybird-crash.json"
+            HIST="signatures/ladybird-fixed-history.json"
+          else
+            BIN="./servo/servoshell"
+            SIG="signatures/rust-panic.json"
+            HIST="signatures/fixed-history.json"
+          fi
+          servo-fuzzing triage \
+            --engine "$ENGINE" \
+            --from-triage target/merged-triage \
+            --binary "$BIN" \
+            --signatures "$SIG" \
+            --history "$HIST" \
+            --corpus target/panic-corpus \
+            --proposals target/proposals \
+            --repo "$TARGET_REPO" \
+            --reduce-timeout 2.0 \
+            --lookup-github \
+            --propose \
+            --bisect
+          if [ -f "target/proposals/proposals.json" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Panic Proposals
+        if: steps.triage.outputs.found == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: panic-proposals
+          path: target/proposals
+
+      - name: Package & Upload New Panic Corpus
+        if: always()
+        run: |
+          if [ -d target/panic-corpus ] && find target/panic-corpus -name '*.html' -print -quit | grep -q .; then
+            tar -czf target/new-panic-corpus.tar.gz -C target/panic-corpus .
+          fi
+
+      - name: Upload New Panic Corpus Artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: new-panic-corpus
+          path: target/new-panic-corpus.tar.gz
+          if-no-files-found: ignore
 
   file-issues:
     name: File Upstream Issues & Update Signatures
-    needs: fuzz-and-bundle
-    if: ${{ !cancelled() && needs.fuzz-and-bundle.outputs.proposals == 'true' }}
+    needs: [plan-matrix, triage-and-propose]
+    if: ${{ !cancelled() && needs.triage-and-propose.outputs.proposals == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -308,12 +459,20 @@ jobs:
 
       - name: File Issues & Update Signatures
         env:
+          ENGINE: ${{ needs.plan-matrix.outputs.engine }}
           UPSTREAM_ISSUE_TOKEN: ${{ secrets.UPSTREAM_ISSUE_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_REPO: ${{ vars.UPSTREAM_ISSUE_REPO || github.repository }}
           THIS_REPO: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run_issues == true }}
         run: |
+          if [ "$ENGINE" = "ladybird" ]; then
+            SIG="signatures/ladybird-crash.json"
+            HIST="signatures/ladybird-fixed-history.json"
+          else
+            SIG="signatures/rust-panic.json"
+            HIST="signatures/fixed-history.json"
+          fi
           EXTRA_ARGS=""
           if [ "$DRY_RUN" = "true" ]; then
             EXTRA_ARGS="--dry-run"
@@ -323,11 +482,12 @@ jobs:
           fi
           TOKEN_VAL="${UPSTREAM_ISSUE_TOKEN:-$GITHUB_TOKEN}"
           servo-fuzzing triage \
+            --engine "$ENGINE" \
             --from-proposals target/proposals \
             --file-issues \
             --repo "$TARGET_REPO" \
-            --signatures signatures/rust-panic.json \
-            --history signatures/fixed-history.json \
+            --signatures "$SIG" \
+            --history "$HIST" \
             --token "$TOKEN_VAL" \
             --summary "$GITHUB_STEP_SUMMARY" \
             $EXTRA_ARGS
@@ -342,6 +502,8 @@ jobs:
           add-paths: |
             signatures/rust-panic.json
             signatures/fixed-history.json
+            signatures/ladybird-crash.json
+            signatures/ladybird-fixed-history.json
           commit-message: "chore(signatures): track newly reported fuzzing panics"
           title: "chore: update panic signatures for newly filed issues (run ${{ github.run_id }})"
           branch: "automated/report-new-panics-${{ github.run_id }}"

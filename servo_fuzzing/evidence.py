@@ -63,6 +63,7 @@ class Evidence:
     commits: list[dict[str, Any]] = field(default_factory=list)
     snippet: Optional[dict[str, Any]] = None
     regresses_issue: Optional[str] = None
+    engine: str = "servo"
 
     @property
     def crash(self) -> Optional[CrashInfo]:
@@ -70,7 +71,8 @@ class Evidence:
 
     @property
     def command(self) -> str:
-        return " ".join(["servoshell", *self.servo_args, self.testcase.name])
+        bin_name = "ladybird" if self.engine == "ladybird" else "servoshell"
+        return " ".join([bin_name, *self.servo_args, self.testcase.name])
 
     @property
     def suspects(self) -> list[dict[str, Any]]:
@@ -336,6 +338,7 @@ def gather_evidence(
     cache_dir: Path = Path("target/bisect"),
     token: Optional[str] = None,
     regresses_issue: Optional[str] = None,
+    engine: str = "servo",
 ) -> Optional[Evidence]:
     """Run `testcase` and collect what a report needs; None when it never crashes."""
     from .runner import get_servo_version
@@ -365,6 +368,7 @@ def gather_evidence(
         crashes=len(crashing),
         original=original,
         regresses_issue=regresses_issue,
+        engine=engine,
     )
     crash = evidence.crash
     fetch_json, fetch_text = github_fetchers(token)
@@ -387,13 +391,15 @@ def gather_evidence(
                     servo_args=args,
                     cache_dir=Path(cache_dir),
                     token=token,
+                    engine=engine,
                 )
-                evidence.commits = fetch_range_commits(evidence.bisect, crash, fetch_json)
+                if engine == "servo":
+                    evidence.commits = fetch_range_commits(evidence.bisect, crash, fetch_json)
             except Exception as exc:
                 print(f"Warning: bisect failed, report has no regression range: {exc}")
 
     source_ref = version_sha(evidence.servo_version)
-    if crash and source_ref:
+    if engine == "servo" and crash and source_ref:
         try:
             evidence.snippet = fetch_source_snippet(crash, source_ref, fetch_text)
         except Exception as exc:
