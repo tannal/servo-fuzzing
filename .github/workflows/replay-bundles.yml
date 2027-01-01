@@ -1,0 +1,135 @@
+name: Replay Historical Bundles
+
+on:
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: 'Browser engine to replay historical bundles against (servo or ladybird)'
+        required: false
+        default: 'servo'
+        type: choice
+        options:
+          - servo
+          - ladybird
+      limit:
+        description: 'Number of most recent bundle-* releases to replay (default: 20)'
+        required: false
+        default: '20'
+        type: string
+      timeout:
+        description: 'Per-test timeout in seconds'
+        required: false
+        default: '2.0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  list-bundles:
+    name: List Historical Bundles
+    runs-on: ubuntu-latest
+    outputs:
+      bundles: ${{ steps.list.outputs.bundles }}
+    steps:
+      - id: list
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LIMIT: ${{ inputs.limit || '20' }}
+        run: |
+          TAGS=$(gh release list --repo "${{ github.repository }}" --limit 50 --json tagName \
+            --jq "[.[].tagName | select(startswith(\"bundle-\"))] | .[0:${LIMIT}] | tojson")
+          echo "Found bundles: $TAGS"
+          echo "bundles=$TAGS" >> "$GITHUB_OUTPUT"
+
+  replay:
+    name: Replay (${{ inputs.engine || 'servo' }} / ${{ matrix.bundle }})
+    needs: list-bundles
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        bundle: ${{ fromJson(needs.list-bundles.outputs.bundles) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install servo-fuzzing
+        run: pip install -e .
+
+      - name: Install Browser Runtime Dependencies
+        env:
+          ENGINE: ${{ inputs.engine || 'servo' }}
+        run: |
+          sudo apt-get update
+          if [ "$ENGINE" = "servo" ]; then
+            sudo apt-get install -y \
+              libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer-plugins-bad1.0-0 \
+              gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+              gstreamer1.0-gl libxkbcommon0
+          else
+            sudo apt-get install -y libegl1 libgl1 libglx0 libopengl0 libxkbcommon0 libfontconfig1 libdbus-1-3
+          fi
+
+      - name: Download Latest Browser Nightly
+        env:
+          ENGINE: ${{ inputs.engine || 'servo' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$ENGINE" = "ladybird" ]; then
+            servo-fuzzing nightly --engine ladybird --output ./ladybird --source auto || \
+            servo-fuzzing nightly --engine ladybird --output ./ladybird --source releases
+            if ! ./ladybird/ladybird --version >/dev/null 2>&1; then
+              servo-fuzzing nightly --engine ladybird --output ./ladybird --source releases
+            fi
+          else
+            servo-fuzzing nightly --engine servo --output ./servo
+          fi
+
+      - name: Replay Bundle ${{ matrix.bundle }}
+        env:
+          ENGINE: ${{ inputs.engine || 'servo' }}
+          BUNDLE_TAG: ${{ matrix.bundle }}
+          TIMEOUT_VAL: ${{ inputs.timeout || '2.0' }}
+        run: |
+          if [ "$ENGINE" = "ladybird" ]; then
+            BIN="./ladybird/ladybird"
+            SIG="signatures/ladybird-crash.json"
+          else
+            BIN="./servo/servoshell"
+            SIG="signatures/rust-panic.json"
+          fi
+          servo-fuzzing run \
+            --engine "$ENGINE" \
+            --binary "$BIN" \
+            --bundle "$BUNDLE_TAG" \
+            --signatures "$SIG" \
+            --timeouts exclude \
+            --jobs 4 \
+            --timeout "$TIMEOUT_VAL" \
+            --output target/replay || true
+
+      - name: Publish Summary
+        if: always()
+        run: |
+          if [ -f target/replay/report.md ]; then
+            echo "## ${{ inputs.engine || 'servo' }} / ${{ matrix.bundle }}" >> "$GITHUB_STEP_SUMMARY"
+            cat target/replay/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Replay Reports & New Crashes (Never Re-upload Bundle HTML)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: replay-${{ inputs.engine || 'servo' }}-${{ matrix.bundle }}
+          path: |
+            target/replay/summary.json
+            target/replay/report.md
+            target/replay/new_crashes
+          retention-days: 30
+          if-no-files-found: ignore
