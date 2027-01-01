@@ -271,13 +271,19 @@ def render_issue(evidence: Evidence, analysis: Optional[str] = None) -> str:
 
     bisect = evidence.bisect
     if bisect:
-        rng = f"`{bisect.last_good.tag}` → `{bisect.first_bad.tag}`"
-        if bisect.compare_url:
-            rng += f" ([{len(evidence.commits)} commits]({bisect.compare_url}))"
-        lines.append(f"| **Bisect** | {rng} |")
-        if evidence.suspects:
-            lines += ["", "**Suspect commits:**"]
-            lines += [f"- `{c['sha'][:10]}` {c['title']} ({'; '.join(c['reasons'])})" for c in evidence.suspects[:3]]
+        if bisect.pre_existing:
+            lines.append(f"| **Bisect** | Pre-existing (still reproduces on `{bisect.first_bad.tag}`) |")
+        elif len(evidence.commits) == 1:
+            c = evidence.commits[0]
+            lines.append(f"| **Culprit** | [`{c['sha'][:10]}`]({c['url']}) {c['title']} |")
+        else:
+            rng = f"`{bisect.last_good.tag}` → `{bisect.first_bad.tag}`"
+            if bisect.compare_url:
+                rng += f" ([{len(evidence.commits)} commits]({bisect.compare_url}))"
+            lines.append(f"| **Bisect** | {rng} |")
+            if evidence.suspects:
+                lines += ["", "**Suspect commits:**"]
+                lines += [f"- `{c['sha'][:10]}` {c['title']} ({'; '.join(c['reasons'])})" for c in evidence.suspects[:3]]
 
     analysis = filled_analysis(analysis) if analysis else ""
     if analysis:
@@ -404,17 +410,19 @@ def gather_evidence(
             try:
                 evidence.bisect, _ = run_bisect(
                     testcase=testcase,
-                    pattern=re.escape(crash.message) if crash else None,
+                    pattern=None if crash else None,
                     good=good,
                     bad=bad,
-                    attempts=attempts,
+                    attempts=attempts if evidence.crashes == evidence.attempts else max(attempts, 5),
                     timeout=timeout,
                     servo_args=args,
                     cache_dir=Path(cache_dir),
                     token=token,
                     engine=engine,
+                    target_message=crash.message if crash else None,
+                    target_source_file=crash.source_file if crash else None,
                 )
-                if engine == "servo":
+                if engine == "servo" and not evidence.bisect.pre_existing:
                     evidence.commits = fetch_range_commits(evidence.bisect, crash, fetch_json)
             except Exception as exc:
                 print(f"Warning: bisect failed, report has no regression range: {exc}")

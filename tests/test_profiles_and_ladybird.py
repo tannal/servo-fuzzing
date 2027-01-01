@@ -145,6 +145,52 @@ def test_ladybird_bisect_compare_url_and_fetch():
     assert res.compare_url == "https://github.com/LadybirdBrowser/ladybird/compare/2026.52.0...2026.53.1"
 
 
+def test_bisect_skip_broken_builds_and_pre_existing():
+    from servo_fuzzing.bisect import bisect_nightlies
+
+    builds = [Nightly(tag=f"2026-12-{d:02d}", sha=f"sha{d:02d}", asset_url=f"https://x/{d}.tar.gz") for d in range(1, 9)]
+
+    # Build 5 is broken (raises), regression introduced at build 6
+    def probe(n: Nightly):
+        day = int(n.tag.split("-")[-1])
+        if day == 5:
+            raise RuntimeError("corrupt tarball")
+        return day >= 6
+
+    res = bisect_nightlies(builds, probe)
+    assert res.last_good.tag == "2026-12-04"
+    assert res.first_bad.tag == "2026-12-06"
+    assert res.tested["2026-12-05"] == "skip"
+
+    # Pre-existing bug (reproduces on all builds)
+    pre = bisect_nightlies(builds, lambda _n: True, allow_pre_existing=True)
+    assert pre.pre_existing is True
+    assert pre.compare_url is None
+
+
+def test_bisect_normalized_matching_ignores_dynamic_numbers(tmp_path: Path):
+    from servo_fuzzing.bisect import reproduces
+    from servo_fuzzing.parser import parse_crash
+
+    tc = tmp_path / "case.html"
+    tc.write_text("<html></html>")
+    fake_res = TestResult(
+        testcase=tc,
+        status=TestStatus.NEW_CRASH,
+        exit_code=101,
+        combined_output="index out of bounds: the len is 12 but the index is 99 (thread Script#1, at components/shared/paint/display_list.rs:515)",
+        crash_info=parse_crash("index out of bounds: the len is 12 but the index is 99 (thread Script#1, at components/shared/paint/display_list.rs:515)"),
+    )
+    with mock.patch("servo_fuzzing.bisect.run_single_test", return_value=fake_res):
+        assert reproduces(
+            binary=tmp_path / "servoshell",
+            testcase=tc,
+            attempts=1,
+            target_message="index out of bounds: the len is 7 but the index is 16",
+            target_source_file="components/shared/paint/display_list.rs",
+        )
+
+
 def test_artifacts_preserve_servo_args_and_breakdown(tmp_path: Path):
     tc = tmp_path / "freedom" / "html-0001.html"
     tc.parent.mkdir(parents=True)
