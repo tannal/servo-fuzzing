@@ -1,4 +1,38 @@
 {
   "schema_version": 1,
-  "signatures": []
+  "signatures": [
+    {
+      "id": "layout-pass-text-node-content",
+      "message": "text node content must be synced to the arena before layout",
+      "source_file": "Libraries/LibWeb/Rust/src/layout/layout_pass.rs",
+      "stack_frames": [
+        "expect<&libweb_rust::layout::rendered_text::TextContent>",
+        "{closure#0}<libweb_rust::layout::sizing_context::ContentInlineSizes, libweb_rust::layout::intrinsic_sizing::content_sizes_of_inline_content::{closure_env#0}>",
+        "enter<libweb_rust::layout::sizing_context::ContentInlineSizes, libweb_rust::layout::intrinsic_sizing::{impl#0}::enter::{closure_env#0}<libweb_rust::layout::sizing_context::ContentInlineSizes, libweb_rust::layout::intrinsic_sizing::content_sizes_of_inline_content::{closure_env#0}>>"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/81"
+    },
+    {
+      "id": "main-thread-entries-layout-update-already",
+      "message": "a layout update is already running",
+      "source_file": "Libraries/LibWeb/Rust/src/layout/update_layout/main_thread_entries.rs",
+      "stack_frames": [
+        "run_layout_update",
+        "update_style_and_layout_once",
+        "update_layout_sampling"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/87"
+    },
+    {
+      "id": "table-group-builder-computed-text-decoration",
+      "message": "internal error: entered unreachable code: a computed text-decoration-line is none or a value list",
+      "source_file": "Libraries/LibWeb/Rust/src/css/table_group_builder.rs",
+      "stack_frames": [
+        "drive_element<libweb_rust::css::style::RetainedState>",
+        "{closure#0}<core::option::Option<alloc::sync::Arc<libweb_rust::css::style::pipeline::records::Record, alloc::alloc::Global>>, libweb_rust::css::style::pipeline::declared_only::{impl#1}::declared_only_record::{closure_env#0}>",
+        "matching_fonts_by_content<core::option::Option<core::option::Option<alloc::sync::Arc<libweb_rust::css::style::pipeline::records::Record, alloc::alloc::Global>>>, libweb_rust::css::style::pipeline::{impl#0}::until_resolved::{closure_env#0}<core::option::Option<alloc::sync::Arc<libweb_rust::css::style::pipeline::records::Record, alloc::alloc::Global>>, libweb_rust::css::style::pipeline::declared_only::{impl#1}::declared_only_record::{closure_env#0}>>"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/88"
+    }
+  ]
 }
