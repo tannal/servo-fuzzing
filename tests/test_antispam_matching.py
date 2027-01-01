@@ -211,6 +211,39 @@ class TestAntiSpamAndMatchingInvariants(unittest.TestCase):
         dbg_24 = select_ladybird_dbgsym_artifact(artifacts, picked_24)
         self.assertEqual(dbg_24["name"], "ladybird-dbgsym_0.1.0-1~ubuntu24.04_amd64.deb")
 
+    def test_ladybird_releases_selects_ubuntu_deb_and_derives_public_dbgsym(self):
+        from servo_fuzzing.nightly import derive_ladybird_apt_dbgsym_url, select_ladybird_download
+
+        release = {
+            "version": "2026.53.1",
+            "downloads": [
+                {
+                    "platform": "Linux",
+                    "architecture": "x86_64",
+                    "name": "ladybird-2026.53.1-Linux-x86_64.AppImage",
+                    "url": "https://download.ladybird.org/linux/2026.53.1/ladybird-2026.53.1-Linux-x86_64.AppImage",
+                },
+                {
+                    "platform": "Linux",
+                    "architecture": "amd64",
+                    "name": "ladybird_2026.53.1-1~ubuntu26.04_amd64.deb",
+                    "url": "https://apt.ladybird.org/pool/main/l/ladybird/ladybird_2026.53.1-1~ubuntu26.04_amd64.deb",
+                },
+            ],
+        }
+        picked = select_ladybird_download(
+            release, os_override="linux", arch_override="x86_64", prefer_deb=True, ubuntu_version="26.04"
+        )
+        self.assertEqual(picked["name"], "ladybird_2026.53.1-1~ubuntu26.04_amd64.deb")
+        self.assertEqual(
+            derive_ladybird_apt_dbgsym_url(picked["url"]),
+            "https://apt.ladybird.org/pool/debug/l/ladybird/ladybird-dbgsym_2026.53.1-1~ubuntu26.04_amd64.deb",
+        )
+        picked_app = select_ladybird_download(
+            release, os_override="linux", arch_override="x86_64", prefer_deb=False, ubuntu_version="26.04"
+        )
+        self.assertEqual(picked_app["name"], "ladybird-2026.53.1-Linux-x86_64.AppImage")
+
 
 if __name__ == "__main__":
     unittest.main()

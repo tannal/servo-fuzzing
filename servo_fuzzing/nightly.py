@@ -443,6 +443,8 @@ def select_ladybird_download(
     release: dict[str, Any],
     os_override: Optional[str] = None,
     arch_override: Optional[str] = None,
+    prefer_deb: bool = True,
+    ubuntu_version: Optional[str] = None,
 ) -> dict[str, Any]:
     """Select the matching download entry from a Ladybird release object."""
     os_name = normalize_os(os_override if os_override is not None else platform.system())
@@ -454,15 +456,41 @@ def select_ladybird_download(
     want_platform = {"linux": "linux", "macos": "macos", "windows": "windows"}.get(os_name, os_name)
     want_arches = {"x86_64": {"x86_64", "amd64"}, "aarch64": {"aarch64", "arm64"}}.get(arch, {arch})
 
-    for item in release.get("downloads", []):
-        plat = str(item.get("platform", "")).strip().lower()
-        item_arch = str(item.get("architecture", "")).strip().lower()
-        if plat == want_platform and item_arch in want_arches:
-            return item
+    matches = [
+        item for item in release.get("downloads", [])
+        if str(item.get("platform", "")).strip().lower() == want_platform
+        and str(item.get("architecture", "")).strip().lower() in want_arches
+    ]
+    if not matches:
+        raise ValueError(
+            f"No Ladybird download found for {os_name}/{arch} in release {release.get('version', 'unknown')}"
+        )
 
-    raise ValueError(
-        f"No Ladybird download found for {os_name}/{arch} in release {release.get('version', 'unknown')}"
-    )
+    if os_name == "linux":
+        if prefer_deb:
+            host_ubuntu = ubuntu_version if ubuntu_version is not None else (
+                _detect_ubuntu_version() if os_override is None else None
+            )
+            if host_ubuntu:
+                tag_pat = f"ubuntu{host_ubuntu}"
+                for item in matches:
+                    name = str(item.get("name", "")).lower()
+                    if name.endswith(".deb") and tag_pat in name:
+                        return item
+        else:
+            for item in matches:
+                if str(item.get("name", "")).lower().endswith(".appimage"):
+                    return item
+
+    return matches[0]
+
+
+def derive_ladybird_apt_dbgsym_url(deb_url: str) -> Optional[str]:
+    """Derive the public apt.ladybird.org debug-symbols .deb URL from a main .deb URL."""
+    m = re.match(r"^(https?://apt\.ladybird\.org/pool/)main(/l/ladybird/)ladybird_(.+\.deb)$", deb_url.strip())
+    if not m:
+        return None
+    return f"{m.group(1)}debug{m.group(2)}ladybird-dbgsym_{m.group(3)}"
 
 
 def _gh_available() -> bool:
@@ -914,7 +942,12 @@ def download_ladybird_nightly(
             avail = ", ".join(r.get("version", "?") for r in releases[:5])
             raise ValueError(f"Ladybird release {tag_clean!r} not found (available: {avail})")
 
-    item = select_ladybird_download(release, os_override=os_override, arch_override=arch_override)
+    item = select_ladybird_download(
+        release,
+        os_override=os_override,
+        arch_override=arch_override,
+        prefer_deb=(src != "appimage"),
+    )
     url = item["url"]
     name = item["name"]
     expected_sha = item.get("sha256")
@@ -944,6 +977,20 @@ def download_ladybird_nightly(
     finally:
         if not keep_archive and archive_path.exists():
             archive_path.unlink()
+
+    dbgsym_url = derive_ladybird_apt_dbgsym_url(url)
+    if dbgsym_url:
+        dbg_path = output_dir.parent / Path(dbgsym_url).name
+        try:
+            print(f"Downloading Ladybird debug symbols: {dbgsym_url}")
+            download_bundle(url=dbgsym_url, output_path=dbg_path, timeout=180.0)
+            subprocess.run(["dpkg-deb", "-x", str(dbg_path), str(output_dir)], check=True, capture_output=True)
+            print(f"Installed Ladybird debug symbols into {output_dir / 'usr' / 'lib' / 'debug'}")
+        except Exception as exc:
+            print(f"Notice: could not install Ladybird dbgsym ({exc}); continuing without debug symbols")
+        finally:
+            if not keep_archive and dbg_path.exists():
+                dbg_path.unlink()
 
     print(f"Installed ladybird binary at {binary}")
     return binary

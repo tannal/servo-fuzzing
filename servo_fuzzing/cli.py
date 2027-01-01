@@ -578,7 +578,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_nightly.add_argument("-o", "--output", default=None, help="Destination directory (default: servo or ladybird)")
     p_nightly.add_argument("--tag", default="latest", help="Nightly release tag/version (default: latest)")
     p_nightly.add_argument("--repo", default=DEFAULT_NIGHTLY_REPO, help="GitHub releases repo (Servo)")
-    p_nightly.add_argument("--source", choices=["auto", "github", "releases"], default="auto", help="Ladybird nightly source (auto prefers GitHub nightly-lagom.yml)")
+    p_nightly.add_argument("--source", choices=["auto", "github", "releases", "appimage"], default="auto", help="Ladybird nightly source (auto: GitHub then releases .deb+dbgsym; appimage: self-contained AppImage)")
     p_nightly.add_argument("--os", dest="os_override", default=None, help="Override OS (linux, macos, windows)")
     p_nightly.add_argument("--arch", dest="arch_override", default=None, help="Override arch (x86_64, aarch64)")
     p_nightly.add_argument("--token", default=None, help="GitHub token")
