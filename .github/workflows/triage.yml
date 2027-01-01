@@ -209,7 +209,6 @@ jobs:
             --include-regressions \
             --lookup-github \
             --propose \
-            --bisect \
             $REDUCE_OPT
 
           if [ -f "target/proposals/proposals.json" ]; then

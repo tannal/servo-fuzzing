@@ -1,0 +1,96 @@
+name: Replay Historical Bundles
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Number of most recent bundle-* releases to replay (default: 20)'
+        required: false
+        default: '20'
+        type: string
+      timeout:
+        description: 'Per-test timeout in seconds'
+        required: false
+        default: '2.0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  list-bundles:
+    name: List Historical Bundles
+    runs-on: ubuntu-latest
+    outputs:
+      bundles: ${{ steps.list.outputs.bundles }}
+    steps:
+      - id: list
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LIMIT: ${{ inputs.limit || '20' }}
+        run: |
+          TAGS=$(gh release list --repo "${{ github.repository }}" --limit 50 --json tagName \
+            --jq "[.[].tagName | select(startswith(\"bundle-\"))] | .[0:${LIMIT}] | tojson")
+          echo "Found bundles: $TAGS"
+          echo "bundles=$TAGS" >> "$GITHUB_OUTPUT"
+
+  replay:
+    name: Replay ${{ matrix.bundle }}
+    needs: list-bundles
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        bundle: ${{ fromJson(needs.list-bundles.outputs.bundles) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install servo-fuzzing
+        run: pip install -e .
+
+      - name: Install Servoshell Runtime Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer-plugins-bad1.0-0 \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-gl libxkbcommon0
+
+      - name: Download Latest Servoshell Nightly
+        run: servo-fuzzing nightly --engine servo --output ./servo
+
+      - name: Replay Bundle ${{ matrix.bundle }}
+        env:
+          BUNDLE_TAG: ${{ matrix.bundle }}
+          TIMEOUT_VAL: ${{ inputs.timeout || '2.0' }}
+        run: |
+          servo-fuzzing run \
+            --engine servo \
+            --binary ./servo/servoshell \
+            --bundle "$BUNDLE_TAG" \
+            --signatures signatures/rust-panic.json \
+            --timeouts exclude \
+            --jobs 4 \
+            --timeout "$TIMEOUT_VAL" \
+            --output target/replay || true
+
+      - name: Publish Summary
+        if: always()
+        run: |
+          if [ -f target/replay/report.md ]; then
+            echo "## Bundle: ${{ matrix.bundle }}" >> "$GITHUB_STEP_SUMMARY"
+            cat target/replay/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Replay Artifacts (Only on New Crashes or Regressions)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: replay-${{ matrix.bundle }}
+          path: target/replay
+          retention-days: 30

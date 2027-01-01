@@ -429,7 +429,7 @@ def file_upstream_issues(
         if not auth_token:
             raise RuntimeError("GitHub token is required to file upstream issues unless --dry-run is set")
 
-        labels = list(DEFAULT_ISSUE_LABELS)
+        labels = list(DEFAULT_ISSUE_LABELS) if repo == "servo/servo" else []
         for lbl in extra_labels or []:
             if lbl and lbl not in labels:
                 labels.append(lbl)
