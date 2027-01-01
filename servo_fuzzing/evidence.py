@@ -223,68 +223,89 @@ def filled_analysis(text: str) -> str:
     return "\n\n".join(kept)
 
 
+def _compact_title(crash: Optional[CrashInfo], testcase_name: str, engine: str = "servo") -> str:
+    prefix = f"[{engine}]"
+    if not crash:
+        return f"{prefix} Crash in {testcase_name}"
+    short_file = Path(crash.source_file).name
+    loc = f"{short_file}:{crash.line}" if crash.line else short_file
+    msg = crash.message.strip()
+    for boilerplate in (
+        "internal error: entered unreachable code: ",
+        "assertion failed: ",
+        "VERIFICATION FAILED: ",
+    ):
+        if msg.startswith(boilerplate):
+            msg = msg[len(boilerplate):].strip()
+    return f"{prefix} {loc} — {msg}"[:110]
+
+
 def render_issue(evidence: Evidence, analysis: Optional[str] = None) -> str:
     crash = evidence.crash
-    if crash:
-        location = f"at {crash.source_file}" + (f":{crash.line}" if crash.line else "")
-        thread = f"thread {crash.thread}, " if crash.thread else ""
-        title = f"panic: {crash.message} ({thread}{location})"
-    else:
-        title = f"Crash in {evidence.testcase.name}"
+    title = _compact_title(crash, evidence.testcase.name, engine=evidence.engine)
 
     try:
         content = evidence.testcase.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         content = f"<!-- Failed to read {evidence.testcase} -->"
 
-    repro_line = f"**Reproducibility**: {evidence.crashes}/{evidence.attempts} runs"
+    repro_str = f"{evidence.crashes}/{evidence.attempts}"
     if evidence.attempts > 1 and evidence.crashes < evidence.attempts:
-        repro_line += " (intermittent; re-run several times to reproduce)"
+        repro_str += " (intermittent)"
 
+    loc_full = (
+        f"`{crash.source_file}:{crash.line}`" if (crash and crash.line) else (f"`{crash.source_file}`" if crash else "unknown")
+    )
     lines = [
         f"### Title: `{title}`",
         "",
-        "**Labels**: `B-fuzzing`, `I-panic`, `C-has-manual-testcase`",
-        "",
-        "#### Minimal testcase:",
-        "```html",
-        content,
-        "```",
-        "",
-        f"**Command**: `{evidence.command}`",
-        f"**Servo Version**: `{evidence.servo_version}`",
-        repro_line,
+        "| Field | Value |",
+        "| --- | --- |",
+        f"| **Engine / Version** | `{evidence.engine}` / `{evidence.servo_version}` |",
+        f"| **Location** | {loc_full}" + (f" (`{crash.thread}`)" if (crash and crash.thread) else "") + " |",
+        f"| **Repro** | {repro_str} |",
+        f"| **Command** | `{evidence.command}` |",
     ]
     if evidence.regresses_issue:
-        lines.append(f"**Regresses**: {evidence.regresses_issue}")
+        lines.append(f"| **Regresses** | {evidence.regresses_issue} |")
 
     bisect = evidence.bisect
     if bisect:
-        lines += [
-            "",
-            "#### Regression range (nightly builds):",
-            f"- Last good: `{bisect.last_good.tag}` (`{(bisect.last_good.sha or 'unknown')[:10]}`)",
-            f"- First bad: `{bisect.first_bad.tag}` (`{(bisect.first_bad.sha or 'unknown')[:10]}`)",
-        ]
+        rng = f"`{bisect.last_good.tag}` → `{bisect.first_bad.tag}`"
         if bisect.compare_url:
-            lines.append(f"- {len(evidence.commits)} commits: {bisect.compare_url}")
+            rng += f" ([{len(evidence.commits)} commits]({bisect.compare_url}))"
+        lines.append(f"| **Bisect** | {rng} |")
         if evidence.suspects:
-            lines += ["", "Commits in that range that touch the crash site (not verified by building each one):"]
-            lines += [
-                f"- {c['sha'][:10]} {c['title']}: {'; '.join(c['reasons'])}"
-                for c in evidence.suspects[:5]
-            ]
+            lines += ["", "**Suspect commits:**"]
+            lines += [f"- `{c['sha'][:10]}` {c['title']} ({'; '.join(c['reasons'])})" for c in evidence.suspects[:3]]
 
     analysis = filled_analysis(analysis) if analysis else ""
     if analysis:
-        lines += ["", "#### Analysis:", analysis]
+        lines += ["", "#### Analysis", analysis]
 
+    content_lines = content.splitlines()
+    if len(content_lines) <= 25 and len(content) <= 1500:
+        lines += ["", "#### Reproducer", "```html", content, "```"]
+    else:
+        lines += [
+            "",
+            f"<details><summary>Reproducer ({len(content_lines)} lines, {len(content)} bytes)</summary>",
+            "",
+            "```html",
+            content,
+            "```",
+            "</details>",
+        ]
+
+    bt = trimmed_backtrace(evidence.result.combined_output, max_frames=20) or "(no output captured)"
     lines += [
         "",
-        "#### Backtrace:",
+        "<details><summary>Backtrace</summary>",
+        "",
         "```text",
-        trimmed_backtrace(evidence.result.combined_output) or "(no output captured)",
+        bt,
         "```",
+        "</details>",
     ]
     return "\n".join(lines) + "\n"
 

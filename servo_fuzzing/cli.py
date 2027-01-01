@@ -308,6 +308,9 @@ def cmd_triage(args: argparse.Namespace) -> int:
             )
 
     if args.file_issues:
+        issue_labels = [f"engine:{engine}"]
+        if getattr(args, "source_label", None):
+            issue_labels.append(args.source_label)
         records = file_upstream_issues(
             proposals_dir=proposals_dir,
             repo=args.repo,
@@ -315,6 +318,7 @@ def cmd_triage(args: argparse.Namespace) -> int:
             dry_run=args.dry_run,
             signatures_path=signatures_path,
             history_path=history_path,
+            extra_labels=issue_labels,
         )
         summary = format_filing_summary(records, args.repo)
         print("\n" + summary)
@@ -541,6 +545,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_triage.add_argument("--profile", default=None, help="Fuzzing profile name")
     p_triage.add_argument("--pref", action="append", default=None, help="Extra --pref key=val (repeatable)")
     p_triage.add_argument("--file-issues", action="store_true", help="File GitHub issues and update signature JSONs")
+    p_triage.add_argument(
+        "--source-label",
+        default=None,
+        help="Origin label added to filed issues (e.g. source:daily, source:continuous, source:external)",
+    )
     p_triage.add_argument("--repo", default="servo/servo", help="Target GitHub repo for dedup lookup / issue filing")
     p_triage.add_argument("--token", default=None, help="GitHub token")
     p_triage.add_argument("--dry-run", action="store_true", help="Preview issue filing without creating issues")

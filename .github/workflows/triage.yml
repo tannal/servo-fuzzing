@@ -16,6 +16,15 @@ on:
         required: false
         default: 'default'
         type: string
+      source:
+        description: 'Origin label for KPI tracking (source:external, source:continuous, source:daily)'
+        required: false
+        default: 'source:external'
+        type: choice
+        options:
+          - source:external
+          - source:continuous
+          - source:daily
       bundle_url:
         description: 'Direct download URL to crashes archive (.tar.gz / .zip)'
         required: false
@@ -281,6 +290,7 @@ jobs:
       - name: File Issues & Update Signatures
         env:
           ENGINE: ${{ inputs.engine || 'servo' }}
+          SOURCE_LABEL: ${{ inputs.source || (github.event_name == 'release' && 'source:continuous') || 'source:external' }}
           UPSTREAM_ISSUE_TOKEN: ${{ secrets.UPSTREAM_ISSUE_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_REPO: ${{ vars.UPSTREAM_ISSUE_REPO || github.repository }}
@@ -303,6 +313,7 @@ jobs:
             --engine "$ENGINE" \
             --from-proposals target/proposals \
             --file-issues \
+            --source-label "$SOURCE_LABEL" \
             --repo "$TARGET_REPO" \
             --signatures "$SIG" \
             --history "$HIST" \

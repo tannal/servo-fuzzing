@@ -311,6 +311,7 @@ def file_upstream_issues(
     history_path: Optional[Path] = None,
     find_existing: Optional[FindIssueFn] = None,
     create_issue: Optional[CreateIssueFn] = None,
+    extra_labels: Optional[list[str]] = None,
 ) -> list[dict[str, Any]]:
     """File upstream GitHub issues for proposals and update signature databases."""
     proposals_dir = Path(proposals_dir)
@@ -390,7 +391,13 @@ def file_upstream_issues(
         if not auth_token:
             raise RuntimeError("GitHub token is required to file upstream issues unless --dry-run is set")
 
-        issue_url = poster(repo, title, body, list(DEFAULT_ISSUE_LABELS), auth_token)
+        labels = list(DEFAULT_ISSUE_LABELS)
+        for lbl in extra_labels or []:
+            if lbl and lbl not in labels:
+                labels.append(lbl)
+        if status == "regression" and "regression" not in labels:
+            labels.append("regression")
+        issue_url = poster(repo, title, body, labels, auth_token)
         print(f"Filed issue for {sig['id']}: {issue_url}")
 
         if sig_path and _append_unique_signature(existing_sigs, sig, issue_url):

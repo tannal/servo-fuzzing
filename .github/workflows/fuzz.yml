@@ -485,6 +485,7 @@ jobs:
             --engine "$ENGINE" \
             --from-proposals target/proposals \
             --file-issues \
+            --source-label "source:daily" \
             --repo "$TARGET_REPO" \
             --signatures "$SIG" \
             --history "$HIST" \

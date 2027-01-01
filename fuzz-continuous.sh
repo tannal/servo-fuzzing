@@ -42,7 +42,8 @@ fi
 
 gh workflow run triage.yml --repo "$REPO" \
   -f release_tag="$TAG" \
-  -f asset_name="$ASSET_NAME"
+  -f asset_name="$ASSET_NAME" \
+  -f source="source:continuous"
 
 gh run list --repo "$REPO" --workflow triage.yml --limit 3 || true
 
