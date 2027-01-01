@@ -308,12 +308,64 @@ def find_upstream_issue(
         entry = {
             "url": str(item.get("html_url", "")),
             "state": str(item.get("state", "open")),
+            "state_reason": str(item.get("state_reason") or ""),
             "number": str(item.get("number", "")),
             "title": title,
         }
         if entry["state"] == "open" and best_open is None:
             best_open = entry
         elif entry["state"] == "closed" and best_closed is None:
-            best_closed = entry
+            # Only treat completed/fixed closures as regressions; ignore duplicate / not_planned closures.
+            if entry["state_reason"] in ("", "completed"):
+                best_closed = entry
 
     return best_open or best_closed
+
+
+_COMPACT_TITLE_RE = re.compile(
+    r"^(?:regression:\s*)?\[(?:servo|ladybird)\]\s+(?P<file>[^\s:]+?)(?::(?P<line>\d+))?\s+[—-]\s+(?P<msg>.+)$",
+    re.I,
+)
+
+
+def fetch_open_repo_signatures(
+    repo: str,
+    token: Optional[str] = None,
+    label: Optional[str] = None,
+    max_pages: int = 5,
+) -> list[CrashSignature]:
+    """Fetch all currently open issues in `repo` via REST API (zero Search API lag/rate-limit)."""
+    headers = _github_headers(token=token, user_agent="servo-fuzzing-open-cache")
+    sigs: list[CrashSignature] = []
+    for page in range(1, max_pages + 1):
+        params: dict[str, Any] = {"state": "open", "per_page": 100, "page": page}
+        if label:
+            params["labels"] = label
+        url = f"https://api.github.com/repos/{repo}/issues?{urlencode(params)}"
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            items = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(items, list) or not items:
+            break
+        for item in items:
+            if not isinstance(item, dict) or "pull_request" in item:
+                continue
+            sig = parse_issue_to_signature(item)
+            if sig is None:
+                title = str(item.get("title", "")).strip()
+                m = _COMPACT_TITLE_RE.match(title)
+                if m:
+                    sig = {
+                        "id": f"issue-{item.get('number')}",
+                        "message": m.group("msg").strip(),
+                        "source_file": normalize_source_path(m.group("file").strip()),
+                        "stack_frames": [],
+                        "issue": str(item.get("html_url", "")),
+                    }
+                    if m.group("line"):
+                        sig["line"] = int(m.group("line"))
+            if sig is not None:
+                sigs.append(sig)
+        if len(items) < 100:
+            break
+    return sigs

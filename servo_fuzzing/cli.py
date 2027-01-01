@@ -313,6 +313,7 @@ def cmd_triage(args: argparse.Namespace) -> int:
             signatures_path=signatures_path,
             history_path=history_path,
             extra_labels=issue_labels,
+            max_issues=getattr(args, "max_issues", 10),
         )
         summary = format_filing_summary(records, args.repo)
         print("\n" + summary)
@@ -557,6 +558,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_triage.add_argument("--dry-run", action="store_true", help="Preview issue filing without creating issues")
     p_triage.add_argument("--summary", default=None, help="Append Markdown filing summary to this file")
     p_triage.add_argument("--filed-issues-out", default=None, help="Write JSON list of newly filed issue numbers to this file")
+    p_triage.add_argument("--max-issues", type=int, default=10, help="Maximum new issues to file per run (circuit breaker)")
     p_triage.set_defaults(func=cmd_triage)
 
     # 4. sync
@@ -576,7 +578,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_nightly.add_argument("-o", "--output", default=None, help="Destination directory (default: servo or ladybird)")
     p_nightly.add_argument("--tag", default="latest", help="Nightly release tag/version (default: latest)")
     p_nightly.add_argument("--repo", default=DEFAULT_NIGHTLY_REPO, help="GitHub releases repo (Servo)")
-    p_nightly.add_argument("--source", choices=["auto", "github", "releases"], default="auto", help="Ladybird nightly source (auto prefers GitHub nightly-lagom.yml)")
+    p_nightly.add_argument("--source", choices=["auto", "github", "releases", "appimage"], default="auto", help="Ladybird nightly source (auto: GitHub then releases .deb+dbgsym; appimage: self-contained AppImage)")
     p_nightly.add_argument("--os", dest="os_override", default=None, help="Override OS (linux, macos, windows)")
     p_nightly.add_argument("--arch", dest="arch_override", default=None, help="Override arch (x86_64, aarch64)")
     p_nightly.add_argument("--token", default=None, help="GitHub token")

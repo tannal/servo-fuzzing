@@ -5,15 +5,23 @@ import shutil
 from pathlib import Path
 from typing import Callable, Optional, TypedDict
 
-from .parser import CrashInfo, generate_descriptive_name, normalize_panic_message, normalize_source_path
+from .parser import (
+    CrashInfo,
+    generate_descriptive_name,
+    is_actionable_crash,
+    is_generic_crash_message,
+    normalize_panic_message,
+    normalize_source_path,
+)
 
 
-class CrashSignature(TypedDict):
+class CrashSignature(TypedDict, total=False):
     id: str
     message: str
     source_file: str
     stack_frames: list[str]
     issue: str
+    line: int
 
 
 def load_signatures(path: Path) -> list[CrashSignature]:
@@ -67,6 +75,14 @@ def match(crash: CrashInfo, signatures: list[CrashSignature]) -> Optional[str]:
             continue
 
         wanted_frames = [f for f in entry["stack_frames"] if f != "<fill_in_distinctive_frame>"]
+        if (
+            not wanted_frames
+            and is_generic_crash_message(crash.message)
+            and entry.get("line") is not None
+            and crash.line is not None
+            and int(entry["line"]) != int(crash.line)
+        ):
+            continue
         frames = iter(crash.stack_frames)
         if all(any(actual == wanted or wanted in actual for actual in frames) for wanted in wanted_frames):
             return entry["id"]
@@ -94,14 +110,30 @@ def find_matching_signature_entry(
     message: str,
     source_file: str,
     signatures: list[CrashSignature],
+    *,
+    line: Optional[int] = None,
+    stack_frames: Optional[list[str]] = None,
 ) -> Optional[CrashSignature]:
     msg_norm = normalize_panic_message(message)
     src_norm = normalize_source_path(source_file)
+    generic = is_generic_crash_message(message)
+    real_query_frames = [f for f in (stack_frames or []) if f and f != "<fill_in_distinctive_frame>"]
     for s in signatures:
-        if (s["message"] == message or normalize_panic_message(s["message"]) == msg_norm) and (
-            normalize_source_path(s["source_file"]) == src_norm
+        if not (
+            (s["message"] == message or normalize_panic_message(s["message"]) == msg_norm)
+            and normalize_source_path(s["source_file"]) == src_norm
         ):
-            return s
+            continue
+        sig_frames = [f for f in (s.get("stack_frames") or []) if f and f != "<fill_in_distinctive_frame>"]
+        if generic:
+            if sig_frames and real_query_frames:
+                frames_iter = iter(real_query_frames)
+                if not all(any(actual == wanted or wanted in actual for actual in frames_iter) for wanted in sig_frames):
+                    continue
+            elif not sig_frames and line is not None and s.get("line") is not None:
+                if int(s["line"]) != int(line):
+                    continue
+        return s
     return None
 
 
@@ -329,13 +361,16 @@ def sync_draft_signatures(
 
         msg = draft.get("message", "").strip()
         src = normalize_source_path(draft.get("source_file", "").strip())
-        if not msg or not src:
+        draft_line = draft.get("line") if isinstance(draft.get("line"), int) else None
+        draft_frames = draft.get("stack_frames") or []
+        if not is_actionable_crash(msg, src, draft_frames):
+            print(f"[SKIP] Opaque crash without source_file or stack_frames: {msg or crash_dir.name}")
             continue
 
-        if find_matching_signature_entry(msg, src, existing_sigs):
+        if find_matching_signature_entry(msg, src, existing_sigs, line=draft_line, stack_frames=draft_frames):
             continue
 
-        fixed_match = find_matching_signature_entry(msg, src, fixed_sigs)
+        fixed_match = find_matching_signature_entry(msg, src, fixed_sigs, line=draft_line, stack_frames=draft_frames)
         if fixed_match:
             reg_key = (normalize_panic_message(msg), src)
             if reg_key not in seen_regressions:
@@ -378,7 +413,7 @@ def sync_draft_signatures(
                 else:
                     print(f"[DEDUP] Linked panic to existing open upstream issue: {issue_url}")
 
-        earlier = find_matching_signature_entry(msg, src, corpus_drafts)
+        earlier = find_matching_signature_entry(msg, src, corpus_drafts, line=draft_line, stack_frames=draft_frames)
         if earlier:
             sig_id = earlier["id"]
         else:
@@ -387,9 +422,11 @@ def sync_draft_signatures(
             "id": sig_id,
             "message": msg,
             "source_file": src,
-            "stack_frames": draft.get("stack_frames") or [],
+            "stack_frames": draft_frames,
             "issue": issue_url,
         }
+        if draft_line is not None:
+            new_entry["line"] = draft_line
         existing_sigs.append(new_entry)
         added.append(new_entry)
         print(f"New panic signature draft: {sig_id} ({src}) -> {issue_url}")

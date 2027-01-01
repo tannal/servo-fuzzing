@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .evidence import Evidence, gather_evidence, write_evidence_pack
-from .github_sync import _github_headers, find_upstream_issue
-from .parser import normalize_panic_message, normalize_source_path
+from .github_sync import _github_headers, fetch_open_repo_signatures, find_upstream_issue
+from .parser import is_actionable_crash, normalize_panic_message, normalize_source_path
 from .reporter import PLACEHOLDER_FRAME
 from .signatures import (
     CrashSignature,
@@ -141,6 +141,8 @@ def propose_panics(
             "stack_frames": _clean_frames(list(draft.get("stack_frames") or [])),
             "issue": draft.get("issue") or f"https://github.com/{target_repo}/issues/TODO",
         }
+        if isinstance(draft.get("line"), int):
+            cleaned_sig["line"] = draft["line"]
 
         proposal_id = draft_id if _ID_RE.match(draft_id) else "crash"
         if proposal_id in used_ids:
@@ -350,6 +352,7 @@ def file_upstream_issues(
     find_existing: Optional[FindIssueFn] = None,
     create_issue: Optional[CreateIssueFn] = None,
     extra_labels: Optional[list[str]] = None,
+    max_issues: Optional[int] = 10,
 ) -> list[dict[str, Any]]:
     """File upstream GitHub issues for proposals and update signature databases."""
     proposals_dir = Path(proposals_dir)
@@ -372,7 +375,16 @@ def file_upstream_issues(
     sigs_changed = False
     hist_changed = False
 
+    live_open_sigs: list[CrashSignature] = []
+    if find_existing is None:
+        engine_label = next((l for l in (extra_labels or []) if l.startswith("engine:")), None)
+        try:
+            live_open_sigs = fetch_open_repo_signatures(repo, token=auth_token, label=engine_label)
+        except Exception:
+            live_open_sigs = []
+
     records: list[dict[str, Any]] = []
+    filed_count = 0
 
     for prop_dir in sorted(p for p in proposals_dir.iterdir() if p.is_dir()):
         manifest_file = prop_dir / PROPOSAL_MANIFEST
@@ -383,10 +395,26 @@ def file_upstream_issues(
         status = prop.get("status", "new")
         msg = sig["message"]
         src = sig["source_file"]
+        sig_line = sig.get("line") if isinstance(sig.get("line"), int) else None
+        sig_frames = sig.get("stack_frames") or []
         regresses_issue = prop.get("regresses_issue")
 
         if status == "existing_open" and prop.get("issue"):
             issue_url = prop["issue"]
+            if not dry_run and sig_path and _append_unique_signature(existing_sigs, sig, issue_url):
+                sigs_changed = True
+            records.append({"id": sig["id"], "status": status, "action": "linked_existing", "issue": issue_url})
+            continue
+
+        if not is_actionable_crash(msg, src, sig_frames):
+            records.append({"id": sig["id"], "status": status, "action": "skipped_opaque", "issue": None})
+            continue
+
+        open_cache_match = find_matching_signature_entry(
+            msg, src, live_open_sigs, line=sig_line, stack_frames=sig_frames
+        )
+        if open_cache_match:
+            issue_url = open_cache_match["issue"]
             if not dry_run and sig_path and _append_unique_signature(existing_sigs, sig, issue_url):
                 sigs_changed = True
             records.append({"id": sig["id"], "status": status, "action": "linked_existing", "issue": issue_url})
@@ -404,7 +432,9 @@ def file_upstream_issues(
             regresses_issue = live_match["url"]
             status = "regression"
 
-        already_known = find_matching_signature_entry(msg, src, existing_sigs)
+        already_known = find_matching_signature_entry(
+            msg, src, existing_sigs, line=sig_line, stack_frames=sig_frames
+        )
         if already_known:
             records.append({
                 "id": sig["id"],
@@ -412,6 +442,10 @@ def file_upstream_issues(
                 "action": "already_known",
                 "issue": already_known["issue"],
             })
+            continue
+
+        if max_issues is not None and filed_count >= max_issues:
+            records.append({"id": sig["id"], "status": status, "action": "deferred_by_cap", "issue": None})
             continue
 
         issue_md_path = prop_dir / "issue.md"
@@ -439,7 +473,9 @@ def file_upstream_issues(
         if prop.get("flaky") and "flaky" not in labels:
             labels.append("flaky")
         issue_url = poster(repo, title, body, labels, auth_token)
+        filed_count += 1
         print(f"Filed issue for {sig['id']}: {issue_url}")
+        _append_unique_signature(live_open_sigs, sig, issue_url)
 
         if sig_path and _append_unique_signature(existing_sigs, sig, issue_url):
             sigs_changed = True

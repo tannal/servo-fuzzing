@@ -47,9 +47,9 @@ def normalize_source_path(path_str: str) -> str:
     if servo_match:
         return servo_match.group(1)
 
-    # Ladybird / SerenityOS C++ source paths
+    # Ladybird / SerenityOS C++ and Rust source paths
     ladybird_match = re.search(
-        r"((?:Libraries|Services|AK|UI|Meta|Tests|Base)/.+\.(?:cpp|cc|cxx|h|hpp|c))",
+        r"((?:Libraries|Services|AK|UI|Meta|Tests|Base)/.+\.(?:cpp|cc|cxx|h|hpp|c|rs))",
         clean,
     )
     if ladybird_match:
@@ -65,6 +65,49 @@ def normalize_panic_message(msg: str) -> str:
     clean = re.sub(r"\b\d+x\d+\b", "<DIM>", clean)
     clean = re.sub(r"(?<![a-zA-Z_])-?\d+(?:\.\d+)?\b", "<NUM>", clean)
     return clean
+
+
+_GENERIC_CRASH_PATTERNS = (
+    "option::unwrap()",
+    "result::unwrap()",
+    "result::unwrap_err()",
+    "index out of bounds",
+    "assertion `left == right` failed",
+    "assertion `left != right` failed",
+    "verify(false)",
+    "verify_not_reached",
+    "attempt to divide by zero",
+    "attempt to add with overflow",
+    "attempt to subtract with overflow",
+    "unexpected exit",
+    "aborted",
+    "segmentation fault",
+)
+
+
+def is_generic_crash_message(msg: str) -> bool:
+    """Return True when `msg` is too generic to distinguish different bugs in the same file alone."""
+    low = msg.strip().lower()
+    if not low or low in ("internal error: entered unreachable code", "entered unreachable code"):
+        return True
+    return any(p in low for p in _GENERIC_CRASH_PATTERNS)
+
+
+def is_actionable_crash(
+    message: str,
+    source_file: str,
+    stack_frames: Optional[list[str]] = None,
+) -> bool:
+    """Tier 1/2/3 gate: require a real source_file or at least one real stack frame to file an issue."""
+    src = normalize_source_path(source_file or "").strip().lower()
+    has_source = bool(src and src != "unknown")
+    real_frames = [
+        f for f in (stack_frames or [])
+        if isinstance(f, str) and f.strip() and f.strip() != "<fill_in_distinctive_frame>"
+    ]
+    if has_source and bool((message or "").strip()):
+        return True
+    return bool(real_frames)
 
 
 def generate_descriptive_name(crash: CrashInfo) -> str:
@@ -167,8 +210,12 @@ IGNORE_FRAME_PREFIXES = (
     "servoshell::backtrace::print",
     "servoshell::panic_hook::panic_hook",
     "std::panicking::",
+    "std::backtrace",
+    "std::sys::backtrace",
     "core::panicking::",
     "__rustc::",
+    "rust_begin_unwind",
+    "rust_panic",
 )
 
 FRAME_PATTERN = re.compile(
