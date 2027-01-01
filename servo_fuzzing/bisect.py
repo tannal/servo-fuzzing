@@ -398,12 +398,13 @@ def bisect_nightlies(
     good: Optional[str] = None,
     bad: Optional[str] = None,
     allow_pre_existing: bool = False,
+    initial_tested: Optional[dict[str, bool | str]] = None,
 ) -> BisectResult:
     """Find the first bad build with exponential backoff, binary search, and broken-build skipping."""
     if not nightlies:
         raise ValueError("No nightlies available")
     tags = [n.tag for n in nightlies]
-    tested: dict[str, bool | str] = {}
+    tested: dict[str, bool | str] = dict(initial_tested or {})
 
     def check(index: int) -> str:
         nightly = nightlies[index]
@@ -614,6 +615,7 @@ def run_bisect(
                         is_bad,
                         good=chain[0].tag,
                         bad=chain[-1].tag,
+                        initial_tested=result.tested,
                     )
                     merged_tested = {**result.tested, **refined.tested}
                     result = BisectResult(
