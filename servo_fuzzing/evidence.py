@@ -293,7 +293,7 @@ def render_issue(evidence: Evidence, analysis: Optional[str] = None) -> str:
     content_lines = content.splitlines()
     if len(content_lines) <= 25 and len(content) <= 1500:
         lines += ["", "#### Reproducer", "```html", content, "```"]
-    else:
+    elif len(content) <= 40_000:
         lines += [
             "",
             f"<details><summary>Reproducer ({len(content_lines)} lines, {len(content)} bytes)</summary>",
@@ -302,6 +302,12 @@ def render_issue(evidence: Evidence, analysis: Optional[str] = None) -> str:
             content,
             "```",
             "</details>",
+        ]
+    else:
+        lines += [
+            "",
+            f"#### Reproducer ({len(content_lines)} lines, {len(content)} bytes)",
+            f"> Reproducer `{evidence.testcase.name}` is too large ({len(content):,} bytes) to inline safely without truncating HTML or the backtrace. Download the full reproducer from the workflow's `minimized-reproducers` / `panic-corpus` artifact.",
         ]
 
     bt = trimmed_backtrace(evidence.result.combined_output, max_frames=20) or "(no output captured)"

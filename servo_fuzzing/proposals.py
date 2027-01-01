@@ -420,7 +420,8 @@ def file_upstream_issues(
         body = re.sub(r"^### Title:.*\n+", "", issue_md, count=1).strip() if issue_md else f"Panic in `{src}`: `{msg}`"
         if regresses_issue and regresses_issue not in body:
             body = f"**Regresses**: {regresses_issue}\n\n{body}"
-        body = body[:MAX_BODY_LEN]
+        if len(body) > MAX_BODY_LEN:
+            body = body[:MAX_BODY_LEN - 32].rstrip() + "\n\n...(truncated)\n"
 
         if dry_run:
             records.append({"id": sig["id"], "status": status, "action": "dry_run", "issue": None, "title": title})

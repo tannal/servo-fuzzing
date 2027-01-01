@@ -66,8 +66,9 @@ def match(crash: CrashInfo, signatures: list[CrashSignature]) -> Optional[str]:
         if entry["source_file"] != crash.source_file and normalize_source_path(entry["source_file"]) != crash_norm:
             continue
 
+        wanted_frames = [f for f in entry["stack_frames"] if f != "<fill_in_distinctive_frame>"]
         frames = iter(crash.stack_frames)
-        if all(any(actual == wanted or wanted in actual for actual in frames) for wanted in entry["stack_frames"]):
+        if all(any(actual == wanted or wanted in actual for actual in frames) for wanted in wanted_frames):
             return entry["id"]
 
     return None
@@ -134,14 +135,10 @@ def _probe_reproducibility(
 ) -> int:
     from .executor import run_single_test
 
-    probe_entry: CrashSignature = {
-        **entry,
-        "stack_frames": [f for f in entry.get("stack_frames") or [] if f != "<fill_in_distinctive_frame>"],
-    }
     hits = 0
     for _ in range(probes):
         res = run_single_test(binary=binary, testcase=testcase, servo_args=args, timeout=timeout)
-        if res.crash_info is not None and match(res.crash_info, [probe_entry]) == probe_entry["id"]:
+        if res.crash_info is not None and match(res.crash_info, [entry]) == entry["id"]:
             hits += 1
     return hits
 
@@ -168,6 +165,9 @@ def _save_corpus_repro(
         shutil.copy2(orig_log, corpus_path / f"{entry['id']}.log")
 
     if reduce_binary and Path(reduce_binary).exists():
+        hits = 0
+        probes = 0
+        is_flaky = False
         try:
             hits = _probe_reproducibility(reduce_binary, repro_file, entry, reduce_timeout, args, probes=3)
             probes = 3
@@ -208,7 +208,7 @@ def _save_corpus_repro(
         except Exception as e:
             print(f"Reduction failed ({e}), saving original reproducer: {target_html.name}")
             shutil.copy2(repro_file, target_html)
-            return {"flaky": True, "hits": 0, "probes": 0}
+            return {"flaky": is_flaky if probes else True, "hits": hits, "probes": probes}
     else:
         shutil.copy2(repro_file, target_html)
         return {"flaky": False, "hits": 0, "probes": 0}

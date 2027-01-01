@@ -327,6 +327,52 @@ class TestSignatures(unittest.TestCase):
             self.assertEqual(len(added), 1)
             self.assertEqual((corpus_dir / "flaky-panic.html").read_text(), "<html>flaky</html>")
 
+    def test_match_ignores_placeholder_frame_for_stripped_binaries(self):
+        from servo_fuzzing.parser import CrashInfo
+
+        sig = {
+            "id": "ladybird-rust-panic",
+            "message": "a computed value held as bits is a keyword",
+            "source_file": "Libraries/LibWeb/Rust/src/css/computed_values.rs",
+            "stack_frames": ["<fill_in_distinctive_frame>"],
+            "issue": "https://github.com/servo/servo/issues/TODO",
+        }
+        crash = CrashInfo(
+            message="a computed value held as bits is a keyword",
+            source_file="Libraries/LibWeb/Rust/src/css/computed_values.rs",
+            line=3185,
+            thread="<unnamed>",
+            stack_frames=[],
+        )
+        self.assertEqual(match(crash, [sig]), "ladybird-rust-panic")
+
+    def test_save_corpus_repro_preserves_deterministic_repro_on_reduction_error(self):
+        from unittest.mock import patch
+        from servo_fuzzing.signatures import _save_corpus_repro
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            c_dir = tmp / "crash"
+            c_dir.mkdir()
+            corpus_dir = tmp / "corpus"
+            corpus_dir.mkdir()
+            (c_dir / "repro.html").write_text("<html>boom</html>")
+            fake_bin = tmp / "ladybird"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n")
+            entry = {
+                "id": "det-panic",
+                "message": "boom",
+                "source_file": "foo.rs",
+                "stack_frames": ["<fill_in_distinctive_frame>"],
+                "issue": "TODO",
+            }
+            with (
+                patch("servo_fuzzing.signatures._probe_reproducibility", return_value=3),
+                patch("servo_fuzzing.reducer.reduce_delta_lines", side_effect=RuntimeError("boom")),
+            ):
+                meta = _save_corpus_repro(c_dir, corpus_dir, entry, fake_bin, 2.0, [])
+            self.assertEqual(meta, {"flaky": False, "hits": 3, "probes": 3})
+
 
 class TestDraftsAcrossRuns(unittest.TestCase):
     """`draft-signatures.json` describes one run; the reproducer corpus is shared between runs."""

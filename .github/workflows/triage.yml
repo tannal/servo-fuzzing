@@ -65,6 +65,11 @@ on:
         required: false
         default: true
         type: boolean
+      run_bisect:
+        description: 'Automatically cascade newly filed issues into bisect.yml'
+        required: false
+        default: true
+        type: boolean
   release:
     types: [published]
   issues:
@@ -342,7 +347,7 @@ jobs:
   bisect-new-issues:
     name: Bisect Issue #${{ matrix.issue }}
     needs: file-issues
-    if: ${{ !cancelled() && needs.file-issues.outputs.filed_issues != '' && needs.file-issues.outputs.filed_issues != '[]' }}
+    if: ${{ !cancelled() && inputs.run_bisect != false && needs.file-issues.outputs.filed_issues != '' && needs.file-issues.outputs.filed_issues != '[]' }}
     strategy:
       fail-fast: false
       matrix:
