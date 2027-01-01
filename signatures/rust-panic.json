@@ -88,6 +88,39 @@
         "<servo_media_audio::render_thread::AudioRenderThread>::event_loop"
       ],
       "issue": "https://github.com/servo/servo/issues/50691"
+    },
+    {
+      "id": "async-html-unwrap-err",
+      "message": "called `Result::unwrap()` on an `Err` value: \"SendError(..)\"",
+      "source_file": "components/script/dom/servoparser/async_html.rs",
+      "stack_frames": [
+        "<script::dom::servoparser::Tokenizer>::feed",
+        "<script::dom::servoparser::ServoParser>::parse_sync",
+        "<script::dom::servoparser::ParserContext>::process_response_eof"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/90"
+    },
+    {
+      "id": "dynamicscompressornode-unwrap-err",
+      "message": "called `Result::unwrap()` on an `Err` value: RecvError",
+      "source_file": "components/script/dom/audio/dynamicscompressornode.rs",
+      "stack_frames": [
+        "script_bindings::codegen::GenericBindings::DynamicsCompressorNodeBinding::DynamicsCompressorNode_Binding::get_reduction::<script::dom::bindings::codegen::DomTypeHolder::DomTypeHolder>::{closure#0}",
+        "mozjs::panic::wrap_panic",
+        "script_bindings::codegen::GenericBindings::DynamicsCompressorNodeBinding::DynamicsCompressorNode_Binding::get_reduction::<script::dom::bindings::codegen::DomTypeHolder::DomTypeHolder>"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/91"
+    },
+    {
+      "id": "player-media-streams-registry",
+      "message": "Media streams registry does not contain such ID",
+      "source_file": "components/media/backends/gstreamer/player.rs",
+      "stack_frames": [
+        "<servo_media_gstreamer::player::GStreamerPlayer as servo_media_player::Player>::set_stream",
+        "<script::dom::html::embedded_content::htmlmediaelement::HTMLMediaElement>::resource_fetch_algorithm",
+        "<script::dom::html::embedded_content::htmlmediaelement::MediaElementMicrotask as script::runtime::job_queue::MicrotaskRunnable>::handler"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/92"
     }
   ]
 }
