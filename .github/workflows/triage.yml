@@ -90,8 +90,6 @@ jobs:
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '/triage'))
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: main
 
       - uses: actions/setup-python@v7
         with:
@@ -271,8 +269,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: main
 
       - uses: actions/setup-python@v7
         with:
