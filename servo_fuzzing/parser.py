@@ -47,9 +47,9 @@ def normalize_source_path(path_str: str) -> str:
     if servo_match:
         return servo_match.group(1)
 
-    # Ladybird / SerenityOS C++ source paths
+    # Ladybird / SerenityOS C++ and Rust source paths
     ladybird_match = re.search(
-        r"((?:Libraries|Services|AK|UI|Meta|Tests|Base)/.+\.(?:cpp|cc|cxx|h|hpp|c))",
+        r"((?:Libraries|Services|AK|UI|Meta|Tests|Base)/.+\.(?:cpp|cc|cxx|h|hpp|c|rs))",
         clean,
     )
     if ladybird_match:
@@ -210,8 +210,12 @@ IGNORE_FRAME_PREFIXES = (
     "servoshell::backtrace::print",
     "servoshell::panic_hook::panic_hook",
     "std::panicking::",
+    "std::backtrace",
+    "std::sys::backtrace",
     "core::panicking::",
     "__rustc::",
+    "rust_begin_unwind",
+    "rust_panic",
 )
 
 FRAME_PATTERN = re.compile(

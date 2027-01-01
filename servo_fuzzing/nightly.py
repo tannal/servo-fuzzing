@@ -551,12 +551,28 @@ def fetch_ladybird_run_artifacts(
     return [a for a in data.get("artifacts", []) if not a.get("expired")]
 
 
+def _detect_ubuntu_version() -> Optional[str]:
+    """Return host Ubuntu VERSION_ID (e.g. '26.04', '24.04') if running on Ubuntu."""
+    os_release = Path("/etc/os-release")
+    if not os_release.is_file():
+        return None
+    try:
+        text = os_release.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if not re.search(r'(?m)^ID=(?:"?ubuntu"?)$', text, re.I):
+        return None
+    m = re.search(r'(?m)^VERSION_ID="?(\d+\.\d+)"?$', text)
+    return m.group(1) if m else None
+
+
 def select_ladybird_github_artifact(
     artifacts: list[dict[str, Any]],
     os_override: Optional[str] = None,
     arch_override: Optional[str] = None,
+    ubuntu_version: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Select the best non-debug binary artifact from a Ladybird nightly-lagom.yml run."""
+    """Select the best binary artifact from a Ladybird nightly-lagom.yml run."""
     os_name = normalize_os(os_override if os_override is not None else platform.system())
     arch = normalize_arch(arch_override if arch_override is not None else platform.machine())
     if os_override is None and arch_override is None and os_name == "macos" and arch == "x86_64":
@@ -575,11 +591,19 @@ def select_ladybird_github_artifact(
 
     if os_name == "linux":
         deb_arch = "amd64" if arch == "x86_64" else "arm64"
-        picked = _pick([
+        patterns: list[str] = []
+        host_ubuntu = ubuntu_version if ubuntu_version is not None else (
+            _detect_ubuntu_version() if os_override is None else None
+        )
+        if host_ubuntu:
+            patterns.append(rf"^ladybird_[^/]*ubuntu{re.escape(host_ubuntu)}_{deb_arch}\.deb$")
+        patterns.extend([
+            rf"^ladybird_[^/]*ubuntu26\.04_{deb_arch}\.deb$",
             rf"^ladybird_[^/]*ubuntu24\.04_{deb_arch}\.deb$",
             rf"^ladybird_[^/]*ubuntu\d+\.\d+_{deb_arch}\.deb$",
             rf"^ladybird-.*Linux-{arch}\.AppImage$",
         ])
+        picked = _pick(patterns)
     elif os_name == "macos":
         picked = _pick([r"^ladybird-macOS-arm64\.tar\.xz$", r"^ladybird-macOS-.*\.dmg$"])
     else:
@@ -588,6 +612,21 @@ def select_ladybird_github_artifact(
     if picked is None:
         raise ValueError(f"No matching Ladybird GitHub artifact found for {os_name}/{arch}")
     return picked
+
+
+def select_ladybird_dbgsym_artifact(
+    artifacts: list[dict[str, Any]],
+    main_artifact: dict[str, Any],
+) -> Optional[dict[str, Any]]:
+    """Return the matching ladybird-dbgsym .deb artifact for a selected Linux .deb, if present."""
+    main_name = str(main_artifact.get("name", ""))
+    if not main_name.lower().startswith("ladybird_") or not main_name.lower().endswith(".deb"):
+        return None
+    expected = "ladybird-dbgsym_" + main_name[len("ladybird_"):]
+    for art in artifacts:
+        if not art.get("expired") and str(art.get("name", "")) == expected:
+            return art
+    return None
 
 
 def find_ladybird_binary(root: Path) -> Path:
@@ -738,11 +777,27 @@ def _download_ladybird_from_github(
 
     artifacts = fetch_ladybird_run_artifacts(run["id"], repo=repo, token=token)
     art = select_ladybird_github_artifact(artifacts, os_override=os_override, arch_override=arch_override)
+    dbgsym_art = select_ladybird_dbgsym_artifact(artifacts, art)
     art_name = art["name"]
     print(f"Ladybird GitHub nightly run {run['id']} ({(run.get('head_sha') or '')[:10]}) -> {art_name}")
 
     output_dir = Path(output_dir).resolve()
     output_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    def _install_dbgsym(dbgsym_file: Path) -> None:
+        try:
+            with tempfile.TemporaryDirectory(prefix=".ladybird-dbgsym-", dir=output_dir.parent) as tmp_dbg:
+                dbg_path = Path(tmp_dbg)
+                if dbgsym_file.name.lower().endswith(".zip"):
+                    _extract_zip(dbgsym_file, dbg_path)
+                    debs = [p for p in dbg_path.rglob("*.deb") if p.is_file()]
+                    if not debs:
+                        return
+                    dbgsym_file = debs[0]
+                subprocess.run(["dpkg-deb", "-x", str(dbgsym_file), str(output_dir)], check=True, capture_output=True)
+                print(f"Installed Ladybird debug symbols into {output_dir / 'usr' / 'lib' / 'debug'}")
+        except Exception as exc:
+            print(f"Notice: could not extract Ladybird dbgsym ({exc}); continuing without debug symbols")
 
     if _gh_available() and not token:
         with tempfile.TemporaryDirectory(prefix=".ladybird-gh-", dir=output_dir.parent) as tmp_dl:
@@ -766,6 +821,21 @@ def _download_ladybird_from_github(
                 print(f"Saved Ladybird artifact to {dest}")
                 return dest
             binary = extract_ladybird_archive(target_file, output_dir)
+            if dbgsym_art:
+                with tempfile.TemporaryDirectory(prefix=".ladybird-gh-dbg-", dir=output_dir.parent) as tmp_dbg_dl:
+                    res = subprocess.run(
+                        [
+                            "gh", "run", "download", str(run["id"]),
+                            "--repo", repo,
+                            "--name", dbgsym_art["name"],
+                            "--dir", tmp_dbg_dl,
+                        ],
+                        check=False,
+                    )
+                    if res.returncode == 0:
+                        dbg_files = [p for p in Path(tmp_dbg_dl).rglob("*") if p.is_file()]
+                        if dbg_files:
+                            _install_dbgsym(dbg_files[0])
             print(f"Installed ladybird binary at {binary}")
             return binary
 
@@ -786,6 +856,17 @@ def _download_ladybird_from_github(
     finally:
         if not keep_archive and archive_path.exists():
             archive_path.unlink()
+    if dbgsym_art:
+        dbg_url = f"https://api.github.com/repos/{repo}/actions/artifacts/{dbgsym_art['id']}/zip"
+        dbg_zip = output_dir.parent / f"{dbgsym_art['name']}.zip"
+        try:
+            download_bundle(url=dbg_url, output_path=dbg_zip, token=tok, timeout=180.0)
+            _install_dbgsym(dbg_zip)
+        except Exception as exc:
+            print(f"Notice: could not download Ladybird dbgsym ({exc}); continuing without debug symbols")
+        finally:
+            if not keep_archive and dbg_zip.exists():
+                dbg_zip.unlink()
     print(f"Installed ladybird binary at {binary}")
     return binary
 

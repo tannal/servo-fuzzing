@@ -184,6 +184,33 @@ class TestAntiSpamAndMatchingInvariants(unittest.TestCase):
             self.assertEqual(by_id["04-third"], "deferred_by_cap")
             self.assertEqual(len(filed), 2)
 
+    def test_ladybird_artifact_selection_matches_host_ubuntu_and_dbgsym(self):
+        from servo_fuzzing.nightly import (
+            select_ladybird_dbgsym_artifact,
+            select_ladybird_github_artifact,
+        )
+
+        artifacts = [
+            {"id": 1, "name": "ladybird_0.1.0-1~ubuntu24.04_amd64.deb", "expired": False},
+            {"id": 2, "name": "ladybird-dbgsym_0.1.0-1~ubuntu24.04_amd64.deb", "expired": False},
+            {"id": 3, "name": "ladybird_0.1.0-1~ubuntu26.04_amd64.deb", "expired": False},
+            {"id": 4, "name": "ladybird-dbgsym_0.1.0-1~ubuntu26.04_amd64.deb", "expired": False},
+        ]
+        picked_26 = select_ladybird_github_artifact(
+            artifacts, os_override="linux", arch_override="x86_64", ubuntu_version="26.04"
+        )
+        self.assertEqual(picked_26["name"], "ladybird_0.1.0-1~ubuntu26.04_amd64.deb")
+        dbg_26 = select_ladybird_dbgsym_artifact(artifacts, picked_26)
+        self.assertIsNotNone(dbg_26)
+        self.assertEqual(dbg_26["name"], "ladybird-dbgsym_0.1.0-1~ubuntu26.04_amd64.deb")
+
+        picked_24 = select_ladybird_github_artifact(
+            artifacts, os_override="linux", arch_override="x86_64", ubuntu_version="24.04"
+        )
+        self.assertEqual(picked_24["name"], "ladybird_0.1.0-1~ubuntu24.04_amd64.deb")
+        dbg_24 = select_ladybird_dbgsym_artifact(artifacts, picked_24)
+        self.assertEqual(dbg_24["name"], "ladybird-dbgsym_0.1.0-1~ubuntu24.04_amd64.deb")
+
 
 if __name__ == "__main__":
     unittest.main()

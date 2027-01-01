@@ -17,7 +17,7 @@ def make_signature_draft(crash: CrashInfo, issue_url: str = "https://github.com/
 
     frames = [
         f for f in crash.stack_frames
-        if any(k in f.lower() for k in ("servo", "script", "layout", "style", "net"))
+        if any(k in f.lower() for k in ("servo", "script", "layout", "style", "net", "libweb", "web::", "js::", "ak::", "css", "dom"))
     ][:3]
     if not frames and crash.stack_frames:
         frames = crash.stack_frames[:2]

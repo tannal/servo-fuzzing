@@ -235,7 +235,9 @@ def run_single_test(
     cmd = _split_binary_command(binary) + args + [testcase_arg]
 
     run_env = os.environ.copy()
-    run_env["RUST_BACKTRACE"] = "1"
+    # Ladybird embeds Rust inside a C++ process (no Rust lang_start short-backtrace markers),
+    # so RUST_BACKTRACE=1 filters out all frames; use full backtraces for Ladybird.
+    run_env["RUST_BACKTRACE"] = "full" if (engine or "servo").lower() == "ladybird" else "1"
     if env:
         run_env.update(env)
 

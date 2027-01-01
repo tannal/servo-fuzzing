@@ -381,8 +381,11 @@ jobs:
             sudo apt-get install -y libegl1 libgl1 libglx0 libopengl0 libxkbcommon0 libfontconfig1 libdbus-1-3
             servo-fuzzing nightly --engine ladybird --output ./ladybird --source auto || \
             servo-fuzzing nightly --engine ladybird --output ./ladybird --source releases
-            if ! ./ladybird/ladybird --version >/dev/null 2>&1; then
+            if ! ./ladybird/ladybird --version; then
               servo-fuzzing nightly --engine ladybird --output ./ladybird --source releases
+            elif [ -d ./ladybird/usr/lib/debug/.build-id ]; then
+              sudo mkdir -p /usr/lib/debug/.build-id
+              sudo cp -rn ./ladybird/usr/lib/debug/.build-id/. /usr/lib/debug/.build-id/
             fi
           fi
 
