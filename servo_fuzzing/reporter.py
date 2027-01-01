@@ -22,13 +22,16 @@ def make_signature_draft(crash: CrashInfo, issue_url: str = "https://github.com/
     if not frames and crash.stack_frames:
         frames = crash.stack_frames[:2]
 
-    return {
+    draft: dict[str, Any] = {
         "id": sig_id,
         "message": crash.message,
         "source_file": crash.source_file,
         "stack_frames": frames if frames else [PLACEHOLDER_FRAME],
         "issue": issue_url,
     }
+    if crash.line is not None:
+        draft["line"] = crash.line
+    return draft
 
 
 def make_github_issue_draft(

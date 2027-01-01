@@ -313,6 +313,7 @@ def cmd_triage(args: argparse.Namespace) -> int:
             signatures_path=signatures_path,
             history_path=history_path,
             extra_labels=issue_labels,
+            max_issues=getattr(args, "max_issues", 10),
         )
         summary = format_filing_summary(records, args.repo)
         print("\n" + summary)
@@ -557,6 +558,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_triage.add_argument("--dry-run", action="store_true", help="Preview issue filing without creating issues")
     p_triage.add_argument("--summary", default=None, help="Append Markdown filing summary to this file")
     p_triage.add_argument("--filed-issues-out", default=None, help="Write JSON list of newly filed issue numbers to this file")
+    p_triage.add_argument("--max-issues", type=int, default=10, help="Maximum new issues to file per run (circuit breaker)")
     p_triage.set_defaults(func=cmd_triage)
 
     # 4. sync
