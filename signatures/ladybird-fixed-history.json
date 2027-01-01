@@ -1,4 +1,19 @@
 {
   "schema_version": 1,
-  "signatures": []
+  "signatures": [
+    {
+      "id": "computed-values-value-held",
+      "message": "a computed value held as bits is a keyword",
+      "source_file": "Libraries/LibWeb/Rust/src/css/computed_values.rs",
+      "stack_frames": [],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/73"
+    },
+    {
+      "id": "layout-pass-text-node-content",
+      "message": "text node content must be synced to the arena before layout",
+      "source_file": "Libraries/LibWeb/Rust/src/layout/layout_pass.rs",
+      "stack_frames": [],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/75"
+    }
+  ]
 }
