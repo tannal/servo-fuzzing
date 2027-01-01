@@ -223,9 +223,9 @@ jobs:
             SIG="signatures/rust-panic.json"
           fi
 
-          EXTRA_COMBOS=""
+          RUN_PROFILE="$PROFILE"
           if [ "$PROFILE" = "dom-unstable" ] || [ "$PROFILE" = "no-cache-no-zygote" ]; then
-            EXTRA_COMBOS="--pref-combos 3"
+            RUN_PROFILE="${PROFILE},random:3"
           fi
 
           MAX_SEC=$((MAX_MINUTES * 60))
@@ -233,15 +233,14 @@ jobs:
             --engine "$ENGINE" \
             --binary "$BIN" \
             --signatures "$SIG" \
-            --profile "$PROFILE" \
+            --profile "$RUN_PROFILE" \
             --testcases target/generated \
             --output target/triage \
             --jobs 4 \
             --timeout "$TIMEOUT_VAL" \
             --max-duration "$MAX_SEC" \
             --target-timeout-rate "$TARGET_TO_RATE" \
-            --generator-timeout freedom=1.5 \
-            $EXTRA_COMBOS || true
+            --generator-timeout freedom=1.5 || true
 
       - name: Pack & Publish Versioned Balanced Bundle (Servo Default Shard)
         if: ${{ needs.plan-matrix.outputs.engine == 'servo' && matrix.profile == 'default' }}

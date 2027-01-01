@@ -387,15 +387,7 @@ def run_single_test(
 
 
 class AdaptiveTimeoutController:
-    """Adjusts per-generator timeout bounds to keep timeout rate near `target_rate`.
-
-    When a generator's rolling timeout rate exceeds `target_rate`:
-    - If tests are timing out right at the limit (tight timeout), gently increase up to `max_timeout`,
-      OR if `fast_fail` is enabled, lower timeout toward `min_timeout` to stop wasting wall-clock time on hangs.
-    By default (`mode="expand"`), increases timeout when timeout rate is high (up to `max_timeout`) and
-    tightens toward `base_timeout` when timeout rate is well below `target_rate / 2`.
-    In `mode="cap"`, lowers timeout toward `min_timeout` when a generator hangs excessively so throughput stays high.
-    """
+    """Caps per-generator timeout toward `min_timeout` when rolling timeout rate exceeds `target_rate`."""
 
     def __init__(
         self,
@@ -412,7 +404,6 @@ class AdaptiveTimeoutController:
         self.min_timeout = min_timeout
         self.max_timeout = max(max_timeout, base_timeout)
         self.warmup = warmup
-        self.mode = mode
         self._lock = threading.Lock()
         self._timeouts: dict[str, float] = dict(per_generator_timeouts or {})
         self._counts: dict[str, int] = {}
@@ -425,22 +416,17 @@ class AdaptiveTimeoutController:
 
     def record(self, generator: str, status: TestStatus) -> None:
         with self._lock:
-            self._counts[generator] = self._counts.get(generator, 0) + 1
+            n = self._counts[generator] = self._counts.get(generator, 0) + 1
             if status == TestStatus.TIMEOUT:
                 self._timeouts_hit[generator] = self._timeouts_hit.get(generator, 0) + 1
-            n = self._counts[generator]
             if n < self.warmup or n % 10 != 0:
                 return
             rate = self._timeouts_hit.get(generator, 0) / n
             cur = self._timeouts.get(generator, self.base_timeout)
             if rate > self.target_rate:
-                if self.mode == "expand":
-                    self._timeouts[generator] = min(self.max_timeout, round(cur * 1.25, 2))
-                else:
-                    self._timeouts[generator] = max(self.min_timeout, round(cur * 0.85, 2))
+                self._timeouts[generator] = max(self.min_timeout, round(cur * 0.85, 2))
             elif rate < self.target_rate * 0.4 and cur != self.base_timeout:
-                step = (self.base_timeout - cur) * 0.25
-                self._timeouts[generator] = round(cur + step, 2)
+                self._timeouts[generator] = round(cur + (self.base_timeout - cur) * 0.25, 2)
 
 
 def _run_test_with_retries(

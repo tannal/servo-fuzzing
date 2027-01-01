@@ -89,16 +89,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         runner_args.extend(["--pref", pref])
     for sarg in args.servo_arg or []:
         runner_args.extend(["--servo-arg", sarg])
-    if args.pref_combos:
-        runner_args.extend(["--pref-combos", str(args.pref_combos)])
-    if args.seed is not None:
-        runner_args.extend(["--seed", str(args.seed)])
     if args.target_timeout_rate is not None:
         runner_args.extend(["--target-timeout-rate", str(args.target_timeout_rate)])
     for gt in args.generator_timeout or []:
         runner_args.extend(["--generator-timeout", gt])
-    if args.timeout_adapt_mode:
-        runner_args.extend(["--timeout-adapt-mode", args.timeout_adapt_mode])
     if args.max_duration is not None:
         runner_args.extend(["--max-duration", str(args.max_duration)])
     if args.generate:
@@ -169,11 +163,8 @@ def cmd_fuzz(args: argparse.Namespace) -> int:
         servo_arg=args.servo_arg,
         profile=args.profile,
         pref=args.pref,
-        pref_combos=args.pref_combos,
-        seed=args.seed,
         target_timeout_rate=args.target_timeout_rate,
         generator_timeout=args.generator_timeout,
-        timeout_adapt_mode=args.timeout_adapt_mode,
         generators_dir=args.generators_dir,
         domato_path=args.domato_path,
         freedom_path=args.freedom_path,
@@ -470,15 +461,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_run.add_argument("--timeouts", choices=["include", "exclude"], default="include")
     p_run.add_argument("-j", "--jobs", type=int, default=None, help="Parallel worker threads")
     p_run.add_argument("--timeout", type=float, default=None, help="Per-test timeout in seconds")
-    p_run.add_argument("--profile", default=None, help="Fuzzing profile(s): name, comma-list, 'all', or 'random:N'")
+    p_run.add_argument("--profile", default=None, help="Profile(s): name, comma-list, 'all', or 'random:N'")
     p_run.add_argument("--list-profiles", action="store_true", help="List available profiles for --engine and exit")
     p_run.add_argument("--pref", action="append", default=None, help="Extra --pref key=val (repeatable)")
     p_run.add_argument("--servo-arg", action="append", default=None, help="Extra raw browser CLI arg (repeatable)")
-    p_run.add_argument("--pref-combos", type=int, default=0, help="Append N randomized --pref combination profiles")
-    p_run.add_argument("--seed", type=int, default=None, help="Random seed for --pref combination sampling")
     p_run.add_argument("--target-timeout-rate", type=float, default=None, help="Target max timeout rate (e.g. 0.15)")
-    p_run.add_argument("--generator-timeout", action="append", default=None, help="Per-generator timeout override, e.g. freedom=1.5")
-    p_run.add_argument("--timeout-adapt-mode", choices=["cap", "expand"], default="cap")
+    p_run.add_argument("--generator-timeout", action="append", default=None, help="Per-generator timeout, e.g. freedom=1.5")
     p_run.add_argument("--max-duration", type=float, default=None, help="Max total wall-clock seconds for the run")
     p_run.add_argument("--generate", action="store_true", help="Generate fresh tests before running")
     p_run.add_argument("--generate-count", type=int, default=100, help="Test cases per tool if --generate is set")
@@ -503,14 +491,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_fuzz.add_argument("--timeout", type=float, default=5.0, help="Per-test timeout in seconds")
     p_fuzz.add_argument("--pause", type=float, default=1.0, help="Seconds to pause between rounds")
     p_fuzz.add_argument("--servo-arg", action="append", help="Extra browser argument (repeatable)")
-    p_fuzz.add_argument("--profile", default=None, help="Fuzzing profile(s): name, comma-list, 'all', or 'random:N'")
+    p_fuzz.add_argument("--profile", default=None, help="Profile(s): name, comma-list, 'all', or 'random:N'")
     p_fuzz.add_argument("--list-profiles", action="store_true", help="List available profiles for --engine and exit")
     p_fuzz.add_argument("--pref", action="append", default=None, help="Extra --pref key=val (repeatable)")
-    p_fuzz.add_argument("--pref-combos", type=int, default=0, help="Append N randomized --pref combination profiles")
-    p_fuzz.add_argument("--seed", type=int, default=None, help="Random seed for --pref combination sampling")
     p_fuzz.add_argument("--target-timeout-rate", type=float, default=None, help="Target max timeout rate (e.g. 0.15)")
-    p_fuzz.add_argument("--generator-timeout", action="append", default=None, help="Per-generator timeout override, e.g. freedom=1.5")
-    p_fuzz.add_argument("--timeout-adapt-mode", choices=["cap", "expand"], default="cap")
+    p_fuzz.add_argument("--generator-timeout", action="append", default=None, help="Per-generator timeout, e.g. freedom=1.5")
     p_fuzz.add_argument("--generators-dir", default=None)
     p_fuzz.add_argument("--domato-path", default=None)
     p_fuzz.add_argument("--freedom-path", default=None)

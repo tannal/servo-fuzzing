@@ -1,68 +1,46 @@
-# Browser Fuzzing
+# Browser Fuzzing (Servo & Ladybird)
 
-Automated DOM fuzzing, bundle replay, crash triage, bisection, and upstream issue management harness for the [Servo](https://github.com/servo/servo) browser engine.
+Automated DOM fuzzing, `--pref` matrix exploration, timeout-rate control, 2-stage bisection, and crash triage harness for **Servo** and **Ladybird**.
 
 ## Quick Start
 
-### Install
-
 ```bash
-# Replay, triage, minimization, bisection, and reporting (stdlib-only)
-pip install -e .
-
-# Also enable DOM generators (installs cffi for Minerva)
 pip install -e .[generators]
+
+# Download latest nightly (Servo default, or Ladybird via GitHub nightly-lagom.yml + releases.json fallback)
+servo-fuzzing nightly --engine servo
+servo-fuzzing nightly --engine ladybird
 ```
 
-On Linux, `servoshell` requires GStreamer and XKB runtime libraries:
-
-```bash
-sudo apt-get install -y \
-  libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer-plugins-bad1.0-0 \
-  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
-  gstreamer1.0-gl libxkbcommon0
-```
-
-Download the latest `servoshell` nightly for your OS and CPU architecture (`linux` x86_64/aarch64, `macos` Apple Silicon/Intel, `windows` x86_64) into `./servo/`:
-
-```bash
-servo-fuzzing nightly
-# Or: python3 download-latest-nightly.py
-```
-
-## CLI Commands
+## CLI (6 Commands)
 
 | Command | Purpose |
 | --- | --- |
-| `servo-fuzzing nightly` | Detect OS/arch and download the latest Servo nightly into `./servo/` |
-| `servo-fuzzing fuzz` | Clone/manage DOM generators, generate testcases (`--generate-only`), or run continuous fuzzing |
-| `servo-fuzzing run` | Replay testcases or a versioned bundle against `servoshell` (`python -m servo_fuzzing.runner` is stdlib-only for Servo `./mach test-fuzzing`) |
-| `servo-fuzzing triage` | Unified crash pipeline: `--sync`, replay, deduplicate, minimize, `--propose`, `--bisect`, and `--file-issues` |
-| `servo-fuzzing sync` | Sync `signatures/rust-panic.json` and `signatures/fixed-history.json` from `servo/servo` `B-fuzzing` issues (or `--validate-only`) |
-| `servo-fuzzing bundle` | Pack a versioned balanced testcase bundle (`.tar.gz`) |
+| `servo-fuzzing nightly` | Download latest Servo or Ladybird nightly (`--engine servo\|ladybird`) |
+| `servo-fuzzing fuzz` | Generate DOM testcases (`domato`/`freedom`/`minerva`) or run continuous fuzzing |
+| `servo-fuzzing run` | Replay testcases/bundles with `--profile` (`default`, `all`, `random:N`), `--pref`, `--target-timeout-rate`, `--max-duration` |
+| `servo-fuzzing triage` | Unified crash pipeline: reproduce, dedup, minimize (preserving `flaky`), 2-stage bisect, file issues |
+| `servo-fuzzing sync` | Sync `signatures/rust-panic.json` & `fixed-history.json` from `servo/servo` `B-fuzzing` issues |
+| `servo-fuzzing bundle` | Pack versioned balanced testcase bundles (`.tar.gz`, archived to GitHub Releases) |
 
-### Common Local Workflows
+### Common Workflows
 
 ```bash
-# Continuous fuzzing (auto-clones generators on first run)
-servo-fuzzing fuzz --binary ./servo/servoshell --jobs 4 --count 400
+# Multi-profile fuzzing with timeout-rate control
+servo-fuzzing run --engine servo --profile default,layout-unstable,accessibility,random:2 \
+  --testcases target/generated --timeout 2.0 --target-timeout-rate 0.15 --generator-timeout freedom=1.5
 
-# Or fuzz + upload target/panic-corpus to the `incoming` release and trigger triage.yml
-./fuzz-continuous.sh --binary ./servo/servoshell --jobs 4 --count 400
+# Continuous fuzzing (uploads corpus & triggers triage.yml with source:continuous)
+./fuzz-continuous.sh --engine servo --profile default,layout-unstable --jobs 4 --count 400
 
-# Triage preserved crashes end-to-end (sync, dedup, minimize, bisect, preview issues)
-servo-fuzzing triage target/panic-corpus \
-  --sync --bisect --file-issues --dry-run \
-  --corpus target/triaged-corpus \
-  --repo tannal/servo-fuzzing \
-  --token "$(gh auth token)"
-
-# Replay the latest CI bundle
-servo-fuzzing run --binary ./servo/servoshell --bundle latest
+# Ingest any external crash repo/archive via GitHub Actions (no manual gh issue create)
+gh workflow run triage.yml -f engine=servo -f source=source:external \
+  -f bundle_url="https://github.com/<owner>/<repo>/archive/refs/heads/main.tar.gz"
 ```
 
-## GitHub Actions Workflows
+## GitHub Workflows & Issue KPI Taxonomy
 
-- `.github/workflows/ci.yml`: Unit tests, workflow lint, signature validation, and bundle replay on PRs.
-- `.github/workflows/fuzz.yml`: Daily upstream signature sync, fuzzing campaign, versioned bundle release, and issue filing.
-- `.github/workflows/triage.yml`: Automated triage, minimization, bisection, and issue filing for uploaded crash corpora (`incoming` release, issue `/triage`, or manual dispatch).
+- **`.github/workflows/ci.yml`**: Unit tests + `actionlint` + dual-engine (`servo` & `ladybird`) daily fuzzing smoke test.
+- **`.github/workflows/fuzz.yml`**: Daily multi-profile matrix (`engine`: `servo` default / `ladybird` selectable, configurable `max_minutes=60`), 2-stage bisect (nightly → per-PR `main.yml` CI artifact), issue filing (`source:daily`), and versioned Release bundle archival.
+- **`.github/workflows/triage.yml`**: Unified triage for `incoming` continuous corpora (`source:continuous`) and external archives (`source:external`).
+- **Labels**: `source:daily` / `source:continuous` / `source:external` (KPI: drive non-daily unique findings toward 0), `engine:servo` / `engine:ladybird`, `flaky`, `regression`, `B-fuzzing`, `I-panic`, `C-has-manual-testcase`.
