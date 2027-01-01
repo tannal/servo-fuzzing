@@ -71,7 +71,13 @@ class BisectResult:
 
 
 def _get_json(url: str, token: Optional[str]) -> object:
-    request = urllib.request.Request(url, headers=_github_headers(token, user_agent="servo-fuzzing-bisect"))
+    tok = token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if not tok and shutil.which("gh") and url.startswith("https://api.github.com/"):
+        path = url[len("https://api.github.com/"):]
+        res = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=30, check=False)
+        if res.returncode == 0 and res.stdout.strip():
+            return json.loads(res.stdout)
+    request = urllib.request.Request(url, headers=_github_headers(tok, user_agent="servo-fuzzing-bisect"))
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.loads(response.read().decode("utf-8"))
 
@@ -181,19 +187,17 @@ def fetch_servo_ci_builds(
     bad_sha: str,
     token: Optional[str] = None,
     artifact_name: Optional[str] = None,
+    good_date: Optional[str] = None,
+    bad_date: Optional[str] = None,
 ) -> list[Nightly]:
     """Fetch per-commit `servo/servo` `main.yml` CI binary artifacts between `good_sha` and `bad_sha` (oldest first)."""
     tok = token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-    use_gh = shutil.which("gh") is not None and not tok
-    if not tok and not use_gh:
+    if not tok and not shutil.which("gh"):
         return []
 
     target_art = artifact_name or _servo_ci_artifact_name()
 
     def _api(path: str) -> object:
-        if use_gh:
-            res = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=30, check=True)
-            return json.loads(res.stdout)
         return _get_json(f"https://api.github.com/{path.lstrip('/')}", tok)
 
     compare = _api(f"repos/{UPSTREAM_REPO}/compare/{good_sha}...{bad_sha}?per_page=100")
@@ -201,13 +205,25 @@ def fetch_servo_ci_builds(
     if len(commits) <= 1:
         return []
     commit_order = {c["sha"]: idx for idx, c in enumerate(commits)}
-    # Include good_sha at index -1 if present in runs
     commit_order[good_sha] = -1
 
-    # Fetch recent successful main.yml runs and match against commits in the range
+    # Narrow GitHub Actions workflow runs query by date window when nightly tags (YYYY-MM-DD) are known
+    date_filter = ""
+    if good_date and bad_date and _NIGHTLY_TAG_RE.match(good_date) and _NIGHTLY_TAG_RE.match(bad_date):
+        from datetime import date, timedelta
+        try:
+            d0 = date.fromisoformat(good_date) - timedelta(days=1)
+            d1 = date.fromisoformat(bad_date) + timedelta(days=1)
+            date_filter = f"&created={d0.isoformat()}..{d1.isoformat()}"
+        except ValueError:
+            date_filter = ""
+
     runs_by_sha: dict[str, dict] = {}
     for page in range(1, 6):
-        data = _api(f"repos/{UPSTREAM_REPO}/actions/workflows/{SERVO_CI_WORKFLOW}/runs?branch=main&status=success&per_page=100&page={page}")
+        data = _api(
+            f"repos/{UPSTREAM_REPO}/actions/workflows/{SERVO_CI_WORKFLOW}/runs"
+            f"?branch=main&status=success&per_page=100&page={page}{date_filter}"
+        )
         runs = data.get("workflow_runs", []) if isinstance(data, dict) else []
         if not runs:
             break
@@ -363,10 +379,9 @@ def reproduces(
             raise ValueError(f"Failed to launch {binary}: {detail}")
         if norm_msg and norm_src:
             if result.crash_info is not None:
-                if (
-                    normalize_panic_message(result.crash_info.message) == norm_msg
-                    and normalize_source_path(result.crash_info.source_file) == norm_src
-                ):
+                actual_src = normalize_source_path(result.crash_info.source_file)
+                same_file = actual_src == norm_src or Path(actual_src).name == Path(norm_src).name
+                if normalize_panic_message(result.crash_info.message) == norm_msg and same_file:
                     return True
             continue
         if regex is None:
@@ -579,7 +594,13 @@ def run_bisect(
         and result.last_good.sha != result.first_bad.sha
     ):
         try:
-            ci_builds = fetch_servo_ci_builds(result.last_good.sha, result.first_bad.sha, token=token)
+            ci_builds = fetch_servo_ci_builds(
+                result.last_good.sha,
+                result.first_bad.sha,
+                token=token,
+                good_date=result.last_good.tag,
+                bad_date=result.first_bad.tag,
+            )
             if len(ci_builds) >= 2:
                 print(
                     f"Stage 2 (per-commit CI bisect): refining {result.last_good.tag}..{result.first_bad.tag} "
