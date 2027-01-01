@@ -46,7 +46,7 @@ def communicate_with_early_stop(
     proc: subprocess.Popen,
     timeout: float,
     terminate_fn: Callable[[subprocess.Popen], int],
-    grace_seconds: float = 0.35,
+    grace_seconds: float = 1.5,
 ) -> tuple[str, str, Optional[int], bool]:
     """Stream Ladybird stderr so a renderer crash terminates immediately instead of respawning until timeout."""
     stdout_chunks: list[str] = []

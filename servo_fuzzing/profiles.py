@@ -20,7 +20,7 @@ LADYBIRD_BASE = (
     "--disable-sandbox",
     "--force-cpu-painting",
     "--web-content-memory-limit",
-    "512",
+    "2048",
 )
 LADYBIRD_EXP = (*LADYBIRD_BASE, "--expose-experimental-interfaces")
 
