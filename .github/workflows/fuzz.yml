@@ -446,6 +446,8 @@ jobs:
     needs: [plan-matrix, triage-and-propose]
     if: ${{ !cancelled() && needs.triage-and-propose.outputs.proposals == 'true' }}
     runs-on: ubuntu-latest
+    outputs:
+      filed_issues: ${{ steps.file.outputs.filed_issues }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -465,6 +467,7 @@ jobs:
           path: target/proposals
 
       - name: File Issues & Update Signatures
+        id: file
         env:
           ENGINE: ${{ needs.plan-matrix.outputs.engine }}
           UPSTREAM_ISSUE_TOKEN: ${{ secrets.UPSTREAM_ISSUE_TOKEN }}
@@ -493,12 +496,15 @@ jobs:
             --from-proposals target/proposals \
             --file-issues \
             --source-label "source:daily" \
+            --filed-issues-out target/filed-issues.json \
             --repo "$TARGET_REPO" \
             --signatures "$SIG" \
             --history "$HIST" \
             --token "$TOKEN_VAL" \
             --summary "$GITHUB_STEP_SUMMARY" \
             $EXTRA_ARGS
+          FILED="$(cat target/filed-issues.json 2>/dev/null || echo '[]')"
+          echo "filed_issues=$FILED" >> "$GITHUB_OUTPUT"
 
       - name: Open Pull Request for Updated Signatures
         uses: peter-evans/create-pull-request@v8
@@ -516,3 +522,16 @@ jobs:
           title: "chore: update panic signatures for newly filed issues (run ${{ github.run_id }})"
           branch: "automated/report-new-panics-${{ github.run_id }}"
           delete-branch: true
+
+  bisect-new-issues:
+    name: Bisect Issue #${{ matrix.issue }}
+    needs: file-issues
+    if: ${{ !cancelled() && needs.file-issues.outputs.filed_issues != '' && needs.file-issues.outputs.filed_issues != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        issue: ${{ fromJson(needs.file-issues.outputs.filed_issues) }}
+    uses: ./.github/workflows/bisect.yml
+    with:
+      issue_number: ${{ matrix.issue }}
+    secrets: inherit

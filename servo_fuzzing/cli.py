@@ -319,6 +319,19 @@ def cmd_triage(args: argparse.Namespace) -> int:
         if args.summary:
             with open(args.summary, "a", encoding="utf-8") as summary_file:
                 summary_file.write(summary)
+        if getattr(args, "filed_issues_out", None):
+            import json as _json
+            import re as _re
+
+            nums = []
+            for rec in records:
+                if rec.get("action") == "filed" and rec.get("issue"):
+                    m = _re.search(r"/issues/(\d+)$", str(rec["issue"]))
+                    if m:
+                        nums.append(m.group(1))
+            out_path = Path(args.filed_issues_out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(_json.dumps(nums) + "\n", encoding="utf-8")
 
     return 0
 
@@ -543,6 +556,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_triage.add_argument("--token", default=None, help="GitHub token")
     p_triage.add_argument("--dry-run", action="store_true", help="Preview issue filing without creating issues")
     p_triage.add_argument("--summary", default=None, help="Append Markdown filing summary to this file")
+    p_triage.add_argument("--filed-issues-out", default=None, help="Write JSON list of newly filed issue numbers to this file")
     p_triage.set_defaults(func=cmd_triage)
 
     # 4. sync

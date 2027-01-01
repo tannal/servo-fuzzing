@@ -16,6 +16,17 @@ on:
         required: false
         default: '3'
         type: string
+  workflow_call:
+    inputs:
+      issue_number:
+        description: 'Issue number to bisect'
+        required: true
+        type: string
+      attempts:
+        description: 'Attempts per build'
+        required: false
+        default: '3'
+        type: string
 
 permissions:
   contents: read
@@ -27,6 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     if: >
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_call' ||
       github.event_name == 'issues' ||
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '/bisect'))
     steps:
@@ -138,7 +150,8 @@ jobs:
                   lines.append(f"- **Status**: Pre-existing (still reproduces on oldest tested build `{res.first_bad.tag}`)")
               elif len(commits) == 1:
                   sha = commits[0].split()[0]
-                  lines.append(f"- **Exact Culprit Commit**: [`{sha}`](https://github.com/servo/servo/commit/{sha}) — `{commits[0][len(sha):].strip()}`")
+                  repo_slug = "LadybirdBrowser/ladybird" if engine == "ladybird" else "servo/servo"
+                  lines.append(f"- **Exact Culprit Commit**: [`{sha}`](https://github.com/{repo_slug}/commit/{sha}) — `{commits[0][len(sha):].strip()}`")
                   if res.compare_url:
                       lines.append(f"- **Compare**: {res.compare_url}")
               else:
