@@ -9,6 +9,13 @@
       "issue": "https://github.com/servo/servo/issues/36699"
     },
     {
+      "id": "issue-36700",
+      "message": "assertion failed: !self.loader.borrow().events_inhibited()",
+      "source_file": "components/script/dom/document.rs",
+      "stack_frames": [],
+      "issue": "https://github.com/servo/servo/issues/36700"
+    },
+    {
       "id": "issue-36701",
       "message": "called `Option::unwrap()` on a `None` value",
       "source_file": "euclid-0.22.11/src/size.rs",
@@ -1366,6 +1373,16 @@
       "issue": "https://github.com/servo/servo/issues/46337"
     },
     {
+      "id": "issue-46338",
+      "message": "called `Option::unwrap()` on a `None` value",
+      "source_file": "tiny-skia-path-0.12.0/src/rect.rs",
+      "stack_frames": [
+        "tiny_skia_path::rect::NonZeroRect::to_int_rect",
+        "resvg::render::render_group"
+      ],
+      "issue": "https://github.com/servo/servo/issues/46338"
+    },
+    {
       "id": "issue-46655",
       "message": "called `Option::unwrap()` on a `None` value",
       "source_file": "tiny-skia-path-0.12.0/src/rect.rs",
@@ -1424,6 +1441,26 @@
         "<script::dom::node::node::Node>::fix_disallowed_ancestors"
       ],
       "issue": "https://github.com/servo/servo/issues/47150"
+    },
+    {
+      "id": "issue-47151",
+      "message": "AddressSanitizer: stack-overflow /home/fred/.rustup/toolchains/1.97.1-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/str/pattern.rs:680:9 in <core::str::pattern::MultiCharEqPattern<<char>::is_whitespace> as core::str::pattern::Pattern>::into_searcher",
+      "source_file": "library/core/src/str/pattern.rs",
+      "stack_frames": [
+        "/rustc/llvm/src/llvm-project/compiler-rt/lib/asan/asan_interceptors_memintrinsics.cpp:65:3",
+        "<<char>::is_whitespace as core::str::pattern::Pattern>::into_searcher /home/fred/.rustup/toolchains/1.97.1-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/str/pattern.rs:739:35"
+      ],
+      "issue": "https://github.com/servo/servo/issues/47151"
+    },
+    {
+      "id": "issue-47152",
+      "message": "AddressSanitizer: stack-overflow /home/fred/.rustup/toolchains/1.97.1-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/sys/alloc/unix.rs:48:18 in <std::alloc::System as core::alloc::global::GlobalAlloc>::dealloc",
+      "source_file": "library/std/src/sys/alloc/unix.rs",
+      "stack_frames": [
+        "/rustc/llvm/src/llvm-project/compiler-rt/lib/asan/../sanitizer_common/sanitizer_allocator_dlsym.h:33:21",
+        "/rustc/llvm/src/llvm-project/compiler-rt/lib/asan/asan_malloc_linux.cpp:49:7"
+      ],
+      "issue": "https://github.com/servo/servo/issues/47152"
     },
     {
       "id": "issue-47333",
@@ -1491,6 +1528,16 @@
         "<layout::fragment_tree::fragment::Fragment>::build_stacking_context_tree"
       ],
       "issue": "https://github.com/servo/servo/issues/49997"
+    },
+    {
+      "id": "issue-50409",
+      "message": "Must always be editable",
+      "source_file": "components/script/dom/execcommand/contenteditable/node.rs",
+      "stack_frames": [
+        "<script::dom::node::node::Node>::is_collapsed_line_break",
+        "<script::dom::node::node::Node>::is_collapsed_block_prop"
+      ],
+      "issue": "https://github.com/servo/servo/issues/50409"
     }
   ]
 }
