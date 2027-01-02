@@ -1,4 +1,12 @@
 {
   "schema_version": 1,
-  "signatures": []
+  "signatures": [
+    {
+      "id": "main-thread-entries-layout-update-already",
+      "message": "a layout update is already running",
+      "source_file": "Libraries/LibWeb/Rust/src/layout/update_layout/main_thread_entries.rs",
+      "stack_frames": [],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/87"
+    }
+  ]
 }
