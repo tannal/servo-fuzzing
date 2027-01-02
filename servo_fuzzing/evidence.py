@@ -29,9 +29,13 @@ _FRAME_MODULE_RE = re.compile(r"<?([a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)+)")
 _VERSION_SHA_RE = re.compile(r"-([0-9a-f]{7,40})\b")
 _BACKTRACE_END = "__rust_begin_short_backtrace"
 _PANIC_MACHINERY_RE = re.compile(
-    r"backtrace::print|panic_hook|std::panicking|rust_end_short_backtrace|rust_begin_unwind"
+    r"backtrace::print|backtrace_rs|sys::backtrace|panic_hook|PanicHookInfo|RustPanic\.rs"
+    r"|std::panicking|std::io::|core::fmt::|alloc::boxed::|rust_end_short_backtrace|rust_begin_unwind"
     r"|core::panicking|core::(option|result)::(unwrap|expect)_failed"
+    r"|std\[[0-9a-f]+\]::(?:backtrace_rs|sys::backtrace|panicking|io::)"
+    r"|core\[[0-9a-f]+\]::(?:fmt::|panicking::)"
 )
+_MACHINERY_LOC_RE = re.compile(r"RustPanic\.rs|/rustc/[0-9a-f]+/library/(?:std|core|alloc)/")
 STRONG_SUSPECT_SCORE = 3
 
 _COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
@@ -196,19 +200,31 @@ def trimmed_backtrace(output: str, max_frames: int = ISSUE_BACKTRACE_FRAMES) -> 
     first_frame = next((i for i, line in enumerate(lines) if _FRAME_RE.match(line)), None)
     if first_frame is None:
         return "\n".join(lines[-max_frames:])
-    kept = lines[max(0, first_frame - 1):first_frame]
+    header_start = max(0, first_frame - 1)
+    if header_start > 0 and "stack backtrace" in lines[header_start].lower():
+        header_start = max(0, first_frame - 3)
+    kept = [l for l in lines[header_start:first_frame] if l.strip()]
     frames = 0
     in_machinery = True
-    for line in lines[first_frame:]:
-        if _FRAME_RE.match(line):
-            if _BACKTRACE_END in line or frames >= max_frames:
-                break
-            in_machinery = in_machinery and bool(_PANIC_MACHINERY_RE.search(line))
-            frames += not in_machinery
-        elif not _FRAME_LOCATION_RE.match(line):
+    i = first_frame
+    while i < len(lines):
+        line = lines[i]
+        if not _FRAME_RE.match(line):
             break
-        if not in_machinery:
+        if _BACKTRACE_END in line or frames >= max_frames:
+            break
+        loc_line = lines[i + 1] if (i + 1 < len(lines) and _FRAME_LOCATION_RE.match(lines[i + 1])) else None
+        is_machinery = bool(_PANIC_MACHINERY_RE.search(line)) or bool(
+            loc_line and _MACHINERY_LOC_RE.search(loc_line)
+        )
+        if in_machinery and not is_machinery:
+            in_machinery = False
+        if not in_machinery and not is_machinery:
             kept.append(line)
+            if loc_line is not None:
+                kept.append(loc_line)
+            frames += 1
+        i += 2 if loc_line is not None else 1
     return "\n".join(kept)
 
 

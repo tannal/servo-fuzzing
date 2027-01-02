@@ -237,7 +237,8 @@ jobs:
             --corpus target/panic-corpus \
             --proposals target/proposals \
             --repo "$TARGET_REPO" \
-            --reduce-timeout 2.0 \
+            --reduce-timeout 6.0 \
+            --reduce-max-seconds 120 \
             --lookup-github \
             --propose \
             --file-issues \

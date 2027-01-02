@@ -167,9 +167,10 @@ def _probe_reproducibility(
 ) -> int:
     from .executor import run_single_test
 
+    engine = "ladybird" if "ladybird" in Path(binary).name.lower() else "servo"
     hits = 0
     for _ in range(probes):
-        res = run_single_test(binary=binary, testcase=testcase, servo_args=args, timeout=timeout)
+        res = run_single_test(binary=binary, testcase=testcase, servo_args=args, timeout=timeout, engine=engine)
         if res.crash_info is not None and match(res.crash_info, [entry]) == entry["id"]:
             hits += 1
     return hits
@@ -224,8 +225,9 @@ def _save_corpus_repro(
 
             is_flaky = hits < probes
             budget = min(reduce_max_seconds or 45.0, 45.0) if is_flaky else reduce_max_seconds
+            engine = "ladybird" if "ladybird" in Path(reduce_binary).name.lower() else "servo"
             print(f"Minimizing reproducer for {entry['id']} ({hits}/{probes} repros) -> {target_html.name}...")
-            from .reducer import reduce_delta_lines
+            from .reducer import minimize_pref_args, reduce_delta_lines
             reduce_delta_lines(
                 binary=reduce_binary,
                 testcase=repro_file,
@@ -235,8 +237,23 @@ def _save_corpus_repro(
                 servo_args=args,
                 attempts=1 if hits >= 3 else 2,
                 max_seconds=budget,
+                engine=engine,
             )
-            return {"flaky": is_flaky, "hits": hits, "probes": probes}
+            meta: dict[str, object] = {"flaky": is_flaky, "hits": hits, "probes": probes}
+            exp_prefs = [a for a in args if a.startswith("--pref=") and not a.startswith("--pref=network_connection_timeout=")]
+            if exp_prefs and target_html.is_file():
+                minimal_args = minimize_pref_args(
+                    binary=reduce_binary,
+                    testcase=target_html,
+                    target_signature=entry,
+                    args=args,
+                    timeout=reduce_timeout,
+                    engine=engine,
+                )
+                if len(minimal_args) < len(args):
+                    print(f"Minimized CLI args for {entry['id']}: {len(args)} -> {len(minimal_args)} flags")
+                    meta["minimized_args"] = minimal_args
+            return meta
         except Exception as e:
             print(f"Reduction failed ({e}), saving original reproducer: {target_html.name}")
             shutil.copy2(repro_file, target_html)
@@ -276,6 +293,8 @@ def _save_corpus_args(
             pass
     if probe_meta:
         payload.update(probe_meta)
+        if isinstance(probe_meta.get("minimized_args"), list):
+            payload["args"] = probe_meta["minimized_args"]
     (corpus_path / f"{sig_id}.args.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
