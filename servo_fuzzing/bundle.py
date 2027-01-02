@@ -369,6 +369,20 @@ def unpack_bundle(bundle_tar: Path, target_dir: Path, clean_target: bool = False
     return unpacked
 
 
+class _StripCrossHostAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Strip Authorization header when following a redirect to a different host (e.g. GitHub API -> Azure Blob SAS)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            orig_host = urllib.parse.urlparse(req.full_url).netloc.lower()
+            new_host = urllib.parse.urlparse(new_req.full_url).netloc.lower()
+            if orig_host != new_host:
+                new_req.remove_header("Authorization")
+                new_req.unredirected_hdrs.pop("Authorization", None)
+        return new_req
+
+
 def download_bundle(
     url: str,
     output_path: Path,
@@ -391,8 +405,9 @@ def download_bundle(
     req = urllib.request.Request(url, headers=headers)
     print(f"Downloading bundle from {url}...")
 
+    opener = urllib.request.build_opener(_StripCrossHostAuthRedirectHandler)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             content_len = resp.headers.get("Content-Length")
             total_size = int(content_len) if content_len and content_len.isdigit() else None
 
