@@ -48,6 +48,7 @@ jobs:
     name: Replay (${{ inputs.engine || 'servo' }} / ${{ matrix.bundle }})
     needs: list-bundles
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       max-parallel: 6
