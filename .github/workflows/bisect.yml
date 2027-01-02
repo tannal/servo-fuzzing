@@ -37,8 +37,7 @@ jobs:
     name: 2-Stage Bisect (Nightly + Per-PR CI)
     runs-on: ubuntu-latest
     if: >
-      github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'workflow_call' ||
+      inputs.issue_number != '' ||
       github.event_name == 'issues' ||
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '/bisect'))
     steps:
