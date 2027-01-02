@@ -135,6 +135,53 @@ class TestBisect(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError):
                 fetch_nightlies(asset_name="a.tar.gz")
 
+    def test_all_skipped_bad_builds_reports_launch_failure(self):
+        nightlies = make_nightlies(4)
+        with self.assertRaisesRegex(ValueError, "Failed to launch/download bad nightly"):
+            bisect_nightlies(nightlies, lambda _n: (_ for _ in ()).throw(ValueError("exit 127")))
+
+    def test_commit_range_supports_ladybird_repo(self):
+        good = Nightly("2026.53.1", "2026.53.1", "https://apt.ladybird.org/a.deb", engine="ladybird")
+        bad = Nightly("2026.53.2", "2026.53.2", "https://apt.ladybird.org/b.deb", engine="ladybird")
+        result = BisectResult(last_good=good, first_bad=bad, tested={})
+        seen_urls: list[str] = []
+
+        def fake_get_json(url, _token):
+            seen_urls.append(url)
+            return {
+                "total_commits": 1,
+                "commits": [{"sha": "a" * 40, "commit": {"message": "LibWeb: fix crash"}}],
+            }
+
+        with patch("servo_fuzzing.bisect._get_json", side_effect=fake_get_json):
+            commits = fetch_commit_range(result)
+        self.assertEqual(len(commits), 1)
+        self.assertTrue(seen_urls[0].startswith("https://api.github.com/repos/LadybirdBrowser/ladybird/compare/2026.53.1...2026.53.2"))
+
+    def test_cross_host_redirect_strips_authorization_header(self):
+        import urllib.request
+        from servo_fuzzing.bundle import _StripCrossHostAuthRedirectHandler
+
+        handler = _StripCrossHostAuthRedirectHandler()
+        orig = urllib.request.Request(
+            "https://api.github.com/repos/servo/servo/actions/artifacts/1/zip",
+            headers={"Authorization": "Bearer secret", "User-Agent": "ua"},
+        )
+        cross = handler.redirect_request(
+            orig, None, 302, "Found", {},
+            "https://pipelinesghubeus26.actions.githubusercontent.com/blob?sig=abc",
+        )
+        self.assertIsNotNone(cross)
+        self.assertFalse(cross.has_header("Authorization"))
+        self.assertTrue(cross.has_header("User-agent"))
+
+        same = handler.redirect_request(
+            orig, None, 302, "Found", {},
+            "https://api.github.com/repos/servo/servo/actions/artifacts/2/zip",
+        )
+        self.assertIsNotNone(same)
+        self.assertEqual(same.get_header("Authorization"), "Bearer secret")
+
 
 if __name__ == "__main__":
     unittest.main()

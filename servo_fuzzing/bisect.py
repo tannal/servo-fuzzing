@@ -439,6 +439,12 @@ def bisect_nightlies(
                 bad_verdict = "bad"
                 break
     if bad_verdict != "bad":
+        probed = [tags[bad_idx - off] for off in ((0,) if bad else (0, 1, 2)) if bad_idx - off >= 0]
+        if probed and all(tested.get(t) == "skip" for t in probed):
+            raise ValueError(
+                f"Failed to launch/download bad nightly {tags[bad_idx]} "
+                f"(all probed builds skipped: {', '.join(probed)})"
+            )
         raise ValueError(f"Testcase does not reproduce on bad nightly {tags[bad_idx]}")
 
     if good:
@@ -502,9 +508,13 @@ def bisect_nightlies(
 
 
 def fetch_commit_range(result: BisectResult, token: Optional[str] = None, max_pages: int = 30) -> list[str]:
-    if not (result.last_good.sha and result.first_bad.sha):
+    is_ladybird = result.last_good.engine == "ladybird"
+    good_ref = result.last_good.tag if is_ladybird else result.last_good.sha
+    bad_ref = result.first_bad.tag if is_ladybird else result.first_bad.sha
+    if not (good_ref and bad_ref):
         return []
-    base = f"https://api.github.com/repos/{UPSTREAM_REPO}/compare/{result.last_good.sha}...{result.first_bad.sha}"
+    repo = LADYBIRD_UPSTREAM_REPO if is_ladybird else UPSTREAM_REPO
+    base = f"https://api.github.com/repos/{repo}/compare/{good_ref}...{bad_ref}"
     commits: list[dict] = []
     for page in range(1, max_pages + 1):
         data = _get_json(f"{base}?per_page=100&page={page}", token)
@@ -628,7 +638,7 @@ def run_bisect(
             print(f"Notice: Stage 2 per-commit CI refinement skipped ({exc}); keeping Stage 1 nightly range.")
 
     try:
-        commits = fetch_commit_range(result, token=token) if (engine == "servo" and not result.pre_existing) else []
+        commits = fetch_commit_range(result, token=token) if not result.pre_existing else []
     except Exception as exc:
         print(f"Warning: could not fetch commit range: {exc}")
         commits = []
