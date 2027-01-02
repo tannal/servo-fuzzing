@@ -55,6 +55,41 @@
         "update_layout"
       ],
       "issue": "https://github.com/tannal/servo-fuzzing/issues/83"
+    },
+    {
+      "id": "bidi-range-end-index",
+      "message": "range end index 47 out of range for slice of length 15",
+      "source_file": "Libraries/LibWeb/Rust/src/layout/bidi.rs",
+      "stack_frames": [],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/95"
+    },
+    {
+      "id": "formatting-node-has-parent",
+      "message": "node has a parent",
+      "source_file": "Libraries/LibWeb/Rust/src/editing/formatting.rs",
+      "stack_frames": [],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/96"
+    },
+    {
+      "id": "main-thread-entries-layout-update-already",
+      "message": "a layout update is already running",
+      "source_file": "Libraries/LibWeb/Rust/src/layout/update_layout/main_thread_entries.rs",
+      "stack_frames": [],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/97"
+    },
+    {
+      "id": "range-node-shadow-including",
+      "message": "assertion failed: node_a.shadow_including_root() == node_b.shadow_including_root()",
+      "source_file": "Libraries/LibWeb/Rust/src/dom/range.rs",
+      "stack_frames": [],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/98"
+    },
+    {
+      "id": "tree-builder-has-element-adjustment",
+      "message": "assertion failed: has(element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT)",
+      "source_file": "Libraries/LibWeb/Rust/src/layout/tree_builder.rs",
+      "stack_frames": [],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/99"
     }
   ]
 }
