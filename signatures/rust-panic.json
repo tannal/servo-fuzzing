@@ -88,6 +88,17 @@
         "<servo_media_audio::render_thread::AudioRenderThread>::event_loop"
       ],
       "issue": "https://github.com/servo/servo/issues/50691"
+    },
+    {
+      "id": "async-html-refcell-already-borrowed",
+      "message": "RefCell already borrowed",
+      "source_file": "components/script/dom/servoparser/async_html.rs",
+      "stack_frames": [
+        "<script::dom::servoparser::async_html::Tokenizer>::insert_node",
+        "<script::dom::servoparser::async_html::Tokenizer>::process_operation",
+        "<script::dom::servoparser::Tokenizer>::end"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/101"
     }
   ]
 }
