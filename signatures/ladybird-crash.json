@@ -1,4 +1,60 @@
 {
   "schema_version": 1,
-  "signatures": []
+  "signatures": [
+    {
+      "id": "computed-values-value-held",
+      "message": "a computed value held as bits is a keyword",
+      "source_file": "Libraries/LibWeb/Rust/src/css/computed_values.rs",
+      "stack_frames": [
+        "{closure#31}<libweb_rust::css::style::pipeline::winner_store::WinnerView>",
+        "drive_property_computation<libweb_rust::css::style::pipeline::winner_store::WinnerView>",
+        "{closure#11}<libweb_rust::css::style::RetainedState>"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/79"
+    },
+    {
+      "id": "formatting-context-nodeslotid-index-16777231",
+      "message": "NodeSlotId { index: 16777231 } is handed to a run of its own without a formatting context of its own",
+      "source_file": "Libraries/LibWeb/Rust/src/layout/formatting_context.rs",
+      "stack_frames": [
+        "unwrap_or_else<libweb_rust::layout::formatting_context::FormattingContextType, libweb_rust::layout::formatting_context::child_run_plan::{closure_env#0}>",
+        "layout_inside_child_with_input_cells",
+        "layout_inside"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/80"
+    },
+    {
+      "id": "layout-pass-text-node-content",
+      "message": "text node content must be synced to the arena before layout",
+      "source_file": "Libraries/LibWeb/Rust/src/layout/layout_pass.rs",
+      "stack_frames": [
+        "expect<&libweb_rust::layout::rendered_text::TextContent>",
+        "{closure#0}<libweb_rust::layout::sizing_context::ContentInlineSizes, libweb_rust::layout::intrinsic_sizing::content_sizes_of_inline_content::{closure_env#0}>",
+        "enter<libweb_rust::layout::sizing_context::ContentInlineSizes, libweb_rust::layout::intrinsic_sizing::{impl#0}::enter::{closure_env#0}<libweb_rust::layout::sizing_context::ContentInlineSizes, libweb_rust::layout::intrinsic_sizing::content_sizes_of_inline_content::{closure_env#0}>>"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/81"
+    },
+    {
+      "id": "list-unit-child-planned",
+      "message": "a child list planned again placed boxes below a box it keeps: kept BlockContainer None child BlockContainer flags 6 root BlockContainer",
+      "source_file": "Libraries/LibWeb/Rust/src/layout/tree_builder/list_unit.rs",
+      "stack_frames": [
+        "with_marks<libweb_rust::render_state::document_host::Waited<",
+        "run_layout_round_job",
+        "update_layout"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/82"
+    },
+    {
+      "id": "list-unit-child-planned-1",
+      "message": "a child list planned again placed boxes below a box it keeps: kept BlockContainer None child ListItemBox flags 6 root BlockContainer",
+      "source_file": "Libraries/LibWeb/Rust/src/layout/tree_builder/list_unit.rs",
+      "stack_frames": [
+        "with_marks<libweb_rust::render_state::document_host::Waited<",
+        "run_layout_round_job",
+        "update_layout"
+      ],
+      "issue": "https://github.com/tannal/servo-fuzzing/issues/83"
+    }
+  ]
 }
